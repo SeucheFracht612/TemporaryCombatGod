@@ -1,6 +1,6 @@
 # Simulation contract
 
-Current simulation contract: **v0.4.5.6**
+Current simulation contract: **v0.4.5.8**
 
 The public simulation API is separate from the renderer-safe live API.
 
@@ -396,3 +396,30 @@ following values must be identical:
 `sim-quiescence` verifies this three-way equality separately from wall-clock
 quiescence. A mismatch is reported as `step_observation_state_hash_mismatch`, not as
 post-return Unity drift.
+
+## v0.4.5.8 bacteria runtime snapshots
+
+Songs of Conquest does not serialize the complete battle runtime into `BattleState` JSON.
+In particular, `BacteriaManager` caches bacteria instances whose runtime cursors, generated
+modifier lists, enable/dirty flags, and duration bookkeeping live outside the serialized
+state. SoC also synchronizes effective bacteria modifier sets separately from the serialized
+battle state.
+
+Isolated simulation snapshots therefore capture, in addition to BattleState JSON and Unity
+RNG state:
+
+- the authoritative `_highestChildId` cursor,
+- the active bacteria cache keyed by bacteria reference id,
+- nonserialized scalar runtime fields on bacteria instances,
+- generated/applied bacteria modifier lists,
+- duration dirty/expired runtime flags, and
+- SoC's effective `ModifierChangeSet` snapshot.
+
+Restore is fail-closed. The bridge clears the pooled bacteria runtime, rebuilds a clean graph,
+requires the rebuilt cache ids/types to match the snapshot, restores the captured runtime
+cursor, removes temporary reconstruction modifiers, reapplies the captured effective
+modifiers, restores `_highestChildId`, and clears reconstruction-only change-set work.
+
+Simulation destruction also clears the bacteria runtime before returning a battlefield to
+SoC's pool. This prevents one CombatGod simulation from inheriting nonserialized bacteria
+history from a previously released simulation container.

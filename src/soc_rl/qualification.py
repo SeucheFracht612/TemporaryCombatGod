@@ -496,6 +496,12 @@ class SimulationQualifier:
     def _qualify_trajectory(self, live_hash: str) -> dict[str, Any]:
         with IsolatedSimulationEnv.create_from_live(self.client) as sim:
             result = self._trajectory_determinism(sim)
+        # Run query-sequence probes only after the primary simulation has been
+        # destroyed, so diagnostics never require more simulation capacity than
+        # the actual trajectory qualification. Each mode gets a fresh runtime.
+        result["query_sequence_probes"] = self._trajectory_query_sequence_probes(
+            result.get("trajectory", [])
+        )
         result["live_unchanged"] = self.live.status().state_hash == live_hash
         result["verified"] = bool(result.get("verified")) and result["live_unchanged"]
         return result
@@ -595,6 +601,8 @@ class SimulationQualifier:
     def _trajectory_determinism(self, sim: IsolatedSimulationEnv) -> dict[str, Any]:
         root = sim.save_state(include_payload=False)
         trajectory: list[dict[str, Any]] = []
+        generation_observations: list[dict[str, Any]] = []
+        generation_raw_states: list[Any] = []
         generation_issue: str | None = None
         inter_step_drift: dict[str, Any] | None = None
         previous_after_hash: str | None = None
@@ -635,6 +643,7 @@ class SimulationQualifier:
                 )
                 self._sample("step", t0)
                 after_hash = observation_state_hash(result.observation)
+                semantic_hash = _semantic_hash(result.observation)
                 trajectory.append(
                     {
                         "index": step_index,
@@ -642,12 +651,14 @@ class SimulationQualifier:
                         "actor": before_actor,
                         "action": action,
                         "after_hash": after_hash,
-                        "semantic_hash": _semantic_hash(result.observation),
+                        "semantic_hash": semantic_hash,
                         "reward": result.reward,
                         "terminated": result.terminated,
                         "truncated": result.truncated,
                     }
                 )
+                generation_observations.append(policy_view(result.observation))
+                generation_raw_states.append(sim.observe_raw().get("state"))
                 previous_after_hash = after_hash
                 if result.terminated or result.truncated:
                     break
@@ -659,9 +670,31 @@ class SimulationQualifier:
                 hashes: list[str] = []
                 semantic_hashes: list[str] = []
                 failure: str | None = None
+                mismatch_diagnostics: list[dict[str, Any]] = []
                 for item in trajectory:
+                    step_index = int(item["index"])
                     status = sim.status()
                     if status.state_hash != item["before_hash"]:
+                        current_raw = sim.observe_raw().get("state")
+                        expected_raw = (
+                            generation_raw_states[step_index - 1]
+                            if step_index > 0 and step_index - 1 < len(generation_raw_states)
+                            else None
+                        )
+                        mismatch_diagnostics.append(
+                            {
+                                "kind": "pre_step_hash_mismatch",
+                                "step_index": step_index,
+                                "action": dict(item["action"]),
+                                "expected_hash": item["before_hash"],
+                                "observed_hash": status.state_hash,
+                                "raw_state_differences": (
+                                    _json_state_differences(expected_raw, current_raw)
+                                    if expected_raw is not None and current_raw is not None
+                                    else []
+                                ),
+                            }
+                        )
                         failure = (
                             f"pre_step_hash_mismatch:{status.state_hash}!={item['before_hash']}"
                         )
@@ -673,8 +706,46 @@ class SimulationQualifier:
                         expected_troop_id=actor["troop_id"],
                         expected_team_id=actor["team_id"],
                     )
-                    hashes.append(observation_state_hash(result.observation))
-                    semantic_hashes.append(_semantic_hash(result.observation))
+                    observed_hash = observation_state_hash(result.observation)
+                    observed_semantic_hash = _semantic_hash(result.observation)
+                    hashes.append(observed_hash)
+                    semantic_hashes.append(observed_semantic_hash)
+                    expected_hash = str(item["after_hash"])
+                    expected_semantic_hash = str(item["semantic_hash"])
+                    if observed_hash != expected_hash or observed_semantic_hash != expected_semantic_hash:
+                        replay_raw = sim.observe_raw().get("state")
+                        expected_raw = (
+                            generation_raw_states[step_index]
+                            if step_index < len(generation_raw_states)
+                            else None
+                        )
+                        expected_semantic = (
+                            generation_observations[step_index]
+                            if step_index < len(generation_observations)
+                            else None
+                        )
+                        replay_semantic = policy_view(result.observation)
+                        mismatch_diagnostics.append(
+                            {
+                                "kind": "post_step_mismatch",
+                                "step_index": step_index,
+                                "action": dict(item["action"]),
+                                "expected_hash": expected_hash,
+                                "observed_hash": observed_hash,
+                                "expected_semantic_hash": expected_semantic_hash,
+                                "observed_semantic_hash": observed_semantic_hash,
+                                "raw_state_differences": (
+                                    _json_state_differences(expected_raw, replay_raw)
+                                    if expected_raw is not None and replay_raw is not None
+                                    else []
+                                ),
+                                "semantic_differences": (
+                                    _json_state_differences(expected_semantic, replay_semantic)
+                                    if expected_semantic is not None
+                                    else []
+                                ),
+                            }
+                        )
                     if not result.accepted:
                         failure = "action_rejected"
                         break
@@ -684,6 +755,36 @@ class SimulationQualifier:
                         "hashes": hashes,
                         "semantic_hashes": semantic_hashes,
                         "failure": failure,
+                        "mismatch_diagnostics": mismatch_diagnostics,
+                    }
+                )
+
+            # Diagnostic-only probes. These do not relax or contribute to the
+            # trajectory acceptance result; they isolate non-serialized restore
+            # runtime from read/query side effects.
+            restore_probe: list[dict[str, Any]] = []
+            restore_reference: Any = None
+            for restore_index in range(4):
+                restored_observation = sim.load_state(root.snapshot_id)
+                restored_semantic = policy_view(restored_observation)
+                restored_raw = sim.observe_raw().get("state")
+                if restore_reference is None:
+                    restore_reference = restored_semantic
+                restore_probe.append(
+                    {
+                        "restore_index": restore_index,
+                        "state_hash": observation_state_hash(restored_observation),
+                        "semantic_hash": _semantic_hash(restored_observation),
+                        "highest_child_id": (
+                            restored_raw.get("_highestChildId")
+                            if isinstance(restored_raw, dict)
+                            else None
+                        ),
+                        "semantic_differences_from_first": (
+                            _json_state_differences(restore_reference, restored_semantic)
+                            if restore_reference is not None
+                            else []
+                        ),
                     }
                 )
 
@@ -712,12 +813,75 @@ class SimulationQualifier:
                 "inter_step_drift": inter_step_drift,
                 "trajectory": trajectory,
                 "replay_runs": replay_runs,
+                "restore_probe": restore_probe,
             }
         finally:
             try:
                 sim.load_state(root.snapshot_id)
             finally:
                 sim.release_state(root.snapshot_id)
+
+    def _trajectory_query_sequence_probes(
+        self, trajectory: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        probes: list[dict[str, Any]] = []
+        if not trajectory:
+            return probes
+        for mode in ("direct", "action_set", "generation_queries"):
+            probe_result: dict[str, Any] = {"mode": mode, "steps": [], "error": None}
+            try:
+                with IsolatedSimulationEnv.create_from_live(self.client) as probe:
+                    initial_observation = probe.observe()
+                    initial_raw = probe.observe_raw().get("state")
+                    probe_result["initial_semantic_hash"] = _semantic_hash(initial_observation)
+                    probe_result["initial_highest_child_id"] = (
+                        initial_raw.get("_highestChildId")
+                        if isinstance(initial_raw, dict)
+                        else None
+                    )
+                    for item in trajectory:
+                        step_index = int(item["index"])
+                        probe_status = probe.status()
+                        expected_hash = probe_status.state_hash
+                        probe_actor = item["actor"]
+                        if mode != "direct":
+                            probe_action_set = probe.action_set()
+                            expected_hash = probe_action_set.state_hash
+                            if mode == "generation_queries":
+                                # Repeat the representative-action discovery used
+                                # by trajectory generation. The chosen action is
+                                # intentionally ignored; only query side effects
+                                # are under test.
+                                self._choose_trajectory_action(
+                                    probe, probe_action_set, step_index
+                                )
+                        probe_step = probe.step(
+                            dict(item["action"]),
+                            expected_state_hash=expected_hash,
+                            expected_troop_id=probe_actor["troop_id"],
+                            expected_team_id=probe_actor["team_id"],
+                        )
+                        probe_raw = probe.observe_raw().get("state")
+                        probe_result["steps"].append(
+                            {
+                                "step_index": step_index,
+                                "action_type": item["action"].get("type"),
+                                "spell": item["action"].get("spell"),
+                                "accepted": probe_step.accepted,
+                                "semantic_hash": _semantic_hash(probe_step.observation),
+                                "highest_child_id": (
+                                    probe_raw.get("_highestChildId")
+                                    if isinstance(probe_raw, dict)
+                                    else None
+                                ),
+                            }
+                        )
+                        if not probe_step.accepted:
+                            break
+            except Exception as exc:
+                probe_result["error"] = f"{type(exc).__name__}: {exc}"
+            probes.append(probe_result)
+        return probes
 
     # --------------------------------------------------------------- tree
 

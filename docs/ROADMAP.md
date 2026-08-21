@@ -24,6 +24,7 @@ A 1.0 release does **not** need to contain a strong learned CombatGod model.
 - v0.4.5.4 isolated-simulator qualification harness: 100-cycle lifecycle soak, action-family determinism, multi-step replay, repeatable bounded trees, parallel isolation, leak checks, and performance/memory diagnostics
 - v0.4.5.5 exact step-return drift snapshots with structural/runtime diagnostics
 - v0.4.5.6 bounded hash-coherent observation materialization and explicit quiescence contract checks
+- v0.4.5.8 exact isolated Bacteria runtime snapshot/restore and pooled battlefield runtime hygiene
 - controlled regression-scenario specification for core actions, spells, abilities, and RNG
 
 ## v0.5 — Complete battle semantics

@@ -33,6 +33,25 @@ namespace SocRlBridge.Game
         private readonly Dictionary<string, IsolatedSimulationRecord> _simulations =
             new Dictionary<string, IsolatedSimulationRecord>();
 
+        private sealed class BacteriaRuntimeSnapshot
+        {
+            public int HighestChildId;
+            public List<object> ModifierSets = new List<object>();
+            public Dictionary<int, BacteriaInstanceRuntimeSnapshot> Instances =
+                new Dictionary<int, BacteriaInstanceRuntimeSnapshot>();
+        }
+
+        private sealed class BacteriaInstanceRuntimeSnapshot
+        {
+            public string RuntimeTypeName;
+            public Dictionary<string, object> ScalarFields = new Dictionary<string, object>();
+            public Dictionary<string, object[]> ModifierLists = new Dictionary<string, object[]>();
+            public object DurationType;
+            public int DurationValue;
+            public bool DurationHasExpired;
+            public bool DurationIsDirty;
+        }
+
         private sealed class SnapshotRecord
         {
             public string BattleIdentifier;
@@ -40,6 +59,7 @@ namespace SocRlBridge.Game
             public string StateHash;
             public string Serialized;
             public UnityEngine.Random.State UnityRandomState;
+            public BacteriaRuntimeSnapshot SimulationBacteriaRuntime;
         }
 
         private sealed class IsolatedSimulationRecord
@@ -127,7 +147,7 @@ namespace SocRlBridge.Game
                     action_surface_complete = false,
                     spell_action_encoding = "factorized",
                     supported_action_types = Array.Empty<string>(),
-                    adapter = "reflection-v0.4.5.6",
+                    adapter = "reflection-v0.4.5.8",
                     binding_error = error ?? _lastBindingError
                 };
             }
@@ -185,7 +205,7 @@ namespace SocRlBridge.Game
                 action_surface_complete = true,
                 spell_action_encoding = "factorized",
                 supported_action_types = new[] { "move", "attack", "wait", "end_turn", "cast_spell", "use_troop_ability" },
-                adapter = "reflection-v0.4.5.6",
+                adapter = "reflection-v0.4.5.8",
                 battle_identifier = battle.BattleIdentifier
             };
         }
@@ -329,6 +349,7 @@ namespace SocRlBridge.Game
             var source = RequireBattle();
             var sourceSerialized = source.Serialize();
             var sourceHash = Sha256(sourceSerialized);
+            var sourceBacteriaRuntime = source.CaptureBacteriaRuntimeSnapshot();
             var sourceRandomState = UnityEngine.Random.state;
             var requestedId = parameters?["simulation_id"]?.Value<string>();
             var simulationId = string.IsNullOrWhiteSpace(requestedId)
@@ -406,7 +427,7 @@ namespace SocRlBridge.Game
                 // resolves back to this isolated container rather than the live battle.
                 simulation.SetBattleIdentifier(simulationId);
                 var disabledAiTeams = simulation.DisableBattleAi();
-                simulation.RebuildBacteriaRuntime();
+                simulation.RestoreBacteriaRuntimeSnapshot(sourceBacteriaRuntime);
 
                 var clonedSerialized = simulation.Serialize();
                 var clonedHash = Sha256(clonedSerialized);
@@ -531,6 +552,10 @@ namespace SocRlBridge.Game
                 {
                     try
                     {
+                        // SoC reuses claimed battle containers. Clear nonserialized
+                        // BacteriaManager cache state before returning this one to the
+                        // pool so the next simulation cannot inherit branch history.
+                        record.Battle.ClearBacteriaRuntimeForPool();
                         Invoke(_serverBattleManager, "UnclaimBattlefield", simulationId);
                         record.BattlefieldUnclaimed = true;
                     }
@@ -725,7 +750,7 @@ namespace SocRlBridge.Game
 
             return new
             {
-                schema = "soc-sim-drift-diagnostics/0.4.5.6",
+                schema = "soc-sim-drift-diagnostics/0.4.5.8",
                 simulation_id = record.SimulationId,
                 immediate_state_hash = immediateHash,
                 current_state_hash = currentHash,
@@ -802,7 +827,8 @@ namespace SocRlBridge.Game
                 SimulationId = record.SimulationId,
                 StateHash = stateHash,
                 Serialized = serialized,
-                UnityRandomState = record.UnityRandomState
+                UnityRandomState = record.UnityRandomState,
+                SimulationBacteriaRuntime = battle.CaptureBacteriaRuntimeSnapshot()
             };
 
             var includePayload = parameters?["include_payload"]?.Value<bool>() ?? false;
@@ -965,7 +991,10 @@ namespace SocRlBridge.Game
                 record.Battle.Deserialize(snapshot.Serialized);
                 record.Battle.SetBattleIdentifier(record.SimulationId);
                 record.Battle.DisableBattleAi();
-                record.Battle.RebuildBacteriaRuntime();
+                if (snapshot.SimulationBacteriaRuntime == null)
+                    throw new InvalidOperationException(
+                        "Simulation snapshot is missing bacteria runtime state: " + snapshot.StateHash + ".");
+                record.Battle.RestoreBacteriaRuntimeSnapshot(snapshot.SimulationBacteriaRuntime);
                 var restoredHash = Sha256(record.Battle.Serialize());
                 if (!string.Equals(restoredHash, snapshot.StateHash, StringComparison.Ordinal))
                 {
@@ -3128,6 +3157,240 @@ namespace SocRlBridge.Game
             public string Serialize() => Convert.ToString(Invoke(_facade, "Serialize"));
             public void Deserialize(string json) => Invoke(_facade, "Deserialize", json);
 
+            public BacteriaRuntimeSnapshot CaptureBacteriaRuntimeSnapshot()
+            {
+                if (_battleManager == null)
+                    throw new InvalidOperationException("Cannot capture bacteria runtime without a battle manager.");
+
+                var system = Invoke(_battleManager, "GetBacteriaSystem", BattleIdentifier);
+                if (system == null)
+                    throw new InvalidOperationException(
+                        "Could not resolve bacteria system for battle " + BattleIdentifier + ".");
+
+                var changeSet = TryMember(system, "ChangeSet");
+                var changeSetDirty = NullableBool(TryMember(changeSet, "IsDirty")) ?? false;
+                var flaggedToRebuild = NullableBool(TryMember(system, "IsFlaggedToRebuild")) ?? false;
+                var pendingDestroy = TryMember(system, "_bacteriasToDestroy") as ICollection;
+                if (changeSetDirty || flaggedToRebuild || (pendingDestroy != null && pendingDestroy.Count != 0))
+                {
+                    throw new InvalidOperationException(
+                        "Refusing to snapshot unsettled bacteria runtime for " + BattleIdentifier +
+                        ": change_set_dirty=" + changeSetDirty +
+                        ", flagged_to_rebuild=" + flaggedToRebuild +
+                        ", pending_destroy=" + (pendingDestroy?.Count ?? 0) + ".");
+                }
+
+                var highestChildIdField = FindRuntimeField(State.GetType(), "_highestChildId");
+                if (highestChildIdField == null)
+                    throw new MissingFieldException(State.GetType().FullName, "_highestChildId");
+
+                var snapshot = new BacteriaRuntimeSnapshot
+                {
+                    HighestChildId = Convert.ToInt32(highestChildIdField.GetValue(State)),
+                    ModifierSets = Enumerate(TryInvoke(system, "GetAllModifiers")).ToList()
+                };
+
+                var cache = GetBacteriaCache(system);
+                foreach (DictionaryEntry entry in cache)
+                {
+                    if (entry.Value == null) continue;
+                    var bacteriaId = Convert.ToInt32(entry.Key);
+                    var bacteria = entry.Value;
+                    var instance = new BacteriaInstanceRuntimeSnapshot
+                    {
+                        RuntimeTypeName = bacteria.GetType().AssemblyQualifiedName
+                    };
+
+                    foreach (var field in EnumerateRuntimeFields(bacteria.GetType()))
+                    {
+                        if (field.IsStatic || field.IsInitOnly) continue;
+                        if (IsRuntimeScalar(field.FieldType))
+                        {
+                            instance.ScalarFields[RuntimeFieldKey(field)] = field.GetValue(bacteria);
+                            continue;
+                        }
+
+                        if (field.Name == "_createdModifiers" || field.Name == "_appliedModifiers")
+                        {
+                            var values = field.GetValue(bacteria) as IEnumerable;
+                            instance.ModifierLists[RuntimeFieldKey(field)] =
+                                values == null ? Array.Empty<object>() : values.Cast<object>().ToArray();
+                        }
+                    }
+
+                    var bacteriaReference = TryMember(bacteria, "BacteriaReference");
+                    var duration = TryMember(bacteriaReference, "Duration");
+                    if (duration != null)
+                    {
+                        instance.DurationType = TryMember(duration, "Type");
+                        instance.DurationValue = Convert.ToInt32(TryMember(duration, "Duration"));
+                        var expiredField = FindRuntimeField(duration.GetType(), "_hasExpired");
+                        var dirtyField = FindRuntimeField(duration.GetType(), "_isDirty");
+                        instance.DurationHasExpired = expiredField != null && Convert.ToBoolean(expiredField.GetValue(duration));
+                        instance.DurationIsDirty = dirtyField != null && Convert.ToBoolean(dirtyField.GetValue(duration));
+                    }
+
+                    snapshot.Instances[bacteriaId] = instance;
+                }
+
+                return snapshot;
+            }
+
+            public void RestoreBacteriaRuntimeSnapshot(BacteriaRuntimeSnapshot snapshot)
+            {
+                if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+                if (_battleManager == null)
+                    throw new InvalidOperationException("Cannot restore bacteria runtime without a battle manager.");
+
+                var system = Invoke(_battleManager, "GetBacteriaSystem", BattleIdentifier);
+                if (system == null)
+                    throw new InvalidOperationException(
+                        "Could not resolve bacteria system for battle " + BattleIdentifier + ".");
+
+                // BattleState JSON is only the persistent half of SoC's battle state.
+                // BacteriaManager caches mutable runtime objects whose fields are not
+                // serialized. Start from a clean cache so pooled simulation history
+                // cannot leak across create/load_state operations, then overlay the
+                // runtime cursor captured alongside the JSON snapshot.
+                Invoke(system, "SetupSystem");
+                var changeSet = TryMember(system, "ChangeSet");
+                TryInvoke(changeSet, "Clear");
+                Invoke(system, "Rebuild");
+                TryInvoke(changeSet, "Clear");
+
+                var cache = GetBacteriaCache(system);
+                var currentIds = new HashSet<int>();
+                foreach (DictionaryEntry entry in cache)
+                    currentIds.Add(Convert.ToInt32(entry.Key));
+                var expectedIds = new HashSet<int>(snapshot.Instances.Keys);
+                if (!currentIds.SetEquals(expectedIds))
+                {
+                    throw new InvalidOperationException(
+                        "Bacteria runtime restore cache mismatch for " + BattleIdentifier +
+                        ": expected=[" + string.Join(",", expectedIds.OrderBy(x => x)) +
+                        "], current=[" + string.Join(",", currentIds.OrderBy(x => x)) + "].");
+                }
+
+                foreach (var pair in snapshot.Instances)
+                {
+                    var bacteria = cache[pair.Key];
+                    var saved = pair.Value;
+                    if (bacteria == null)
+                        throw new InvalidOperationException("Missing restored bacteria instance " + pair.Key + ".");
+                    if (!string.Equals(
+                        bacteria.GetType().AssemblyQualifiedName,
+                        saved.RuntimeTypeName,
+                        StringComparison.Ordinal))
+                    {
+                        throw new InvalidOperationException(
+                            "Bacteria runtime type mismatch for id " + pair.Key +
+                            ": expected " + saved.RuntimeTypeName +
+                            ", got " + bacteria.GetType().AssemblyQualifiedName + ".");
+                    }
+
+                    foreach (var field in EnumerateRuntimeFields(bacteria.GetType()))
+                    {
+                        var key = RuntimeFieldKey(field);
+                        if (!field.IsStatic && !field.IsInitOnly && saved.ScalarFields.TryGetValue(key, out var scalar))
+                            field.SetValue(bacteria, scalar);
+
+                        if (saved.ModifierLists.TryGetValue(key, out var modifiers))
+                        {
+                            var list = CreateListInstance(field.FieldType, field.Name);
+                            foreach (var modifier in modifiers)
+                                list.Add(modifier);
+                            field.SetValue(bacteria, list);
+                        }
+                    }
+
+                    var bacteriaReference = TryMember(bacteria, "BacteriaReference");
+                    var duration = TryMember(bacteriaReference, "Duration");
+                    if (duration != null && saved.DurationType != null)
+                    {
+                        SetMember(duration, "Type", saved.DurationType);
+                        SetMember(duration, "Duration", saved.DurationValue);
+                        var expiredField = FindRuntimeField(duration.GetType(), "_hasExpired");
+                        var dirtyField = FindRuntimeField(duration.GetType(), "_isDirty");
+                        expiredField?.SetValue(duration, saved.DurationHasExpired);
+                        dirtyField?.SetValue(duration, saved.DurationIsDirty);
+                    }
+                }
+
+                // Rebuild() necessarily materializes temporary modifier objects. They
+                // are implementation artifacts of reconstruction, not part of the
+                // snapshot. Remove them, restore SoC's own ModifierChangeSet snapshot,
+                // then rewind the shared unique-ID allocator to its captured cursor.
+                PurgeAllBacteriaModifiers(system);
+                ApplyBacteriaModifierSnapshot(snapshot.ModifierSets);
+
+                var highestChildIdField = FindRuntimeField(State.GetType(), "_highestChildId");
+                if (highestChildIdField == null)
+                    throw new MissingFieldException(State.GetType().FullName, "_highestChildId");
+                highestChildIdField.SetValue(State, snapshot.HighestChildId);
+                TryInvoke(changeSet, "Clear");
+            }
+
+            public void ClearBacteriaRuntimeForPool()
+            {
+                if (_battleManager == null) return;
+                var system = TryInvoke(_battleManager, "GetBacteriaSystem", BattleIdentifier);
+                if (system == null) return;
+                Invoke(system, "SetupSystem");
+                TryInvoke(TryMember(system, "ChangeSet"), "Clear");
+            }
+
+            private static IDictionary GetBacteriaCache(object system)
+            {
+                var managerField = FindRuntimeField(system.GetType(), "_bacteriaManager");
+                var manager = managerField?.GetValue(system);
+                if (manager == null)
+                    throw new MissingFieldException(system.GetType().FullName, "_bacteriaManager");
+                var cacheField = FindRuntimeField(manager.GetType(), "_cachedBacterias");
+                var cache = cacheField?.GetValue(manager) as IDictionary;
+                if (cache == null)
+                    throw new MissingFieldException(manager.GetType().FullName, "_cachedBacterias");
+                return cache;
+            }
+
+            private static IEnumerable<FieldInfo> EnumerateRuntimeFields(Type type)
+            {
+                for (var current = type; current != null && current != typeof(object); current = current.BaseType)
+                {
+                    foreach (var field in current.GetFields(
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    {
+                        yield return field;
+                    }
+                }
+            }
+
+            private static FieldInfo FindRuntimeField(Type type, string name)
+            {
+                return EnumerateRuntimeFields(type).FirstOrDefault(field => field.Name == name);
+            }
+
+            private static string RuntimeFieldKey(FieldInfo field)
+            {
+                return (field.DeclaringType?.FullName ?? "<unknown>") + "::" + field.Name;
+            }
+
+            private static bool IsRuntimeScalar(Type type)
+            {
+                return type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal);
+            }
+
+            private static void PurgeAllBacteriaModifiers(object system)
+            {
+                foreach (var node in Enumerate(TryMember(system, "AllNodes")))
+                {
+                    var owner = TryMember(node, "Owner");
+                    if (owner == null) continue;
+                    TryInvoke(owner, "PurgeBacteriaModifiers");
+                    var modifiers = TryMember(owner, "BacteriaModifiers") as IList;
+                    modifiers?.Clear();
+                }
+            }
+
             public List<object> RebuildBacteriaRuntime()
             {
                 if (_battleManager == null) return new List<object>();
@@ -3188,7 +3451,15 @@ namespace SocRlBridge.Game
                                 "Unexpected non-Apply modifier change while restoring battle runtime: " + changeType);
                         modifiers.Add(GetMember(change, "Modifier"));
                     }
-                    Invoke(owner, "ApplyAllModifiers");
+                    // ApplyAllModifiers is an extension method on BacteriaOwnerExtensions,
+                    // not an instance member of CommanderState/TroopState/etc. Reflection
+                    // over the owner therefore cannot invoke it directly. Mirror the
+                    // extension exactly by applying every restored modifier to the owner.
+                    foreach (var modifier in modifiers.Cast<object>().ToArray())
+                    {
+                        if (modifier != null)
+                            Invoke(modifier, "Apply", owner);
+                    }
                 }
             }
 

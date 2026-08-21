@@ -198,7 +198,7 @@ Success:
 
 Do **not** commit or redistribute Songs of Conquest DLLs or decompiled game source. Reverse-engineering output is local interoperability tooling only and is ignored by git. The public repository should contain only original CombatGod code, documentation, tests, and scripts.
 
-See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the path to 1.0 and [`docs/SIMULATION.md`](docs/SIMULATION.md) for the v0.4.5.6 simulation/qualification contract.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the path to 1.0 and [`docs/SIMULATION.md`](docs/SIMULATION.md) for the v0.4.5.8 simulation/qualification contract.
 
 
 ### v0.4.2 action-set performance hotfix
@@ -281,3 +281,9 @@ bridge reads the full semantic payload, serializes afterward, and rebuilds the p
 when the read changed the authoritative hash. A step fails closed if the observation
 does not converge. The returned observation hash, `info.state_hash_after`, and the
 drift diagnostic's immediate hash therefore describe the same state.
+
+### v0.4.5.8 exact Bacteria runtime restore
+
+Isolated simulation snapshots now include SoC's nonserialized Bacteria runtime cursor in
+addition to BattleState JSON and Unity RNG state. Pooled battlefield containers are cleaned
+before release so hidden modifier/cache history cannot leak between simulations.

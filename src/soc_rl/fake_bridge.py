@@ -483,7 +483,7 @@ class FakeBridgeState:
                 simulation = self.simulations[simulation_id]
                 raw_state = simulation.observe_raw()
                 return {
-                    "schema": "soc-sim-drift-diagnostics/0.4.5.6",
+                    "schema": "soc-sim-drift-diagnostics/0.4.5.8",
                     "simulation_id": simulation_id,
                     "immediate_state_hash": simulation.state_hash(),
                     "current_state_hash": simulation.state_hash(),
@@ -520,7 +520,7 @@ class FakeBridgeState:
                     self.battle = previous
 
             if method == "ping":
-                return {"bridge": "fake", "bridge_version": "0.4.5.6", "protocol": PROTOCOL_VERSION}
+                return {"bridge": "fake", "bridge_version": "0.4.5.8", "protocol": PROTOCOL_VERSION}
             if method == "capabilities":
                 return {
                     "game_bound": False,

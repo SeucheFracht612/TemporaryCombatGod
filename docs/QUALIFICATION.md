@@ -4,7 +4,7 @@
 high-throughput RL/search.  A server-only battle container existing is not enough;
 search requires evidence that it is deterministic, isolated, leak-free, and reusable.
 
-v0.4.5.6 provides the current qualification harness:
+v0.4.5.8 provides the current qualification harness:
 
 ```bash
 soc-rl sim-qualify --output qualification.json
