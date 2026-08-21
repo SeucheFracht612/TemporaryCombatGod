@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Reverse engineering is local interoperability work. Never publish game code,
+# game DLLs, or generated decompilation/report artifacts.
+reverse/
+*.dll
+*.pdb
+
+*.user
+*.suo
+bridge/SocRlBridge/bin/
+bridge/SocRlBridge/obj/
+
+# IDE
+.idea/

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>SocRlBridge</AssemblyName>
+    <RootNamespace>SocRlBridge</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <!--
+    These references intentionally come from the local game/BepInEx install.
+    Set SOC_GAME_DIR to the Songs of Conquest root before building.
+  -->
+  <ItemGroup Condition="'$(SOC_GAME_DIR)' != ''">
+    <Reference Include="BepInEx">
+      <HintPath>$(SOC_GAME_DIR)/BepInEx/core/BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(SOC_GAME_DIR)/SongsOfConquest_Data/Managed/UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(SOC_GAME_DIR)/SongsOfConquest_Data/Managed/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="RequireSocGameDir" BeforeTargets="ResolveReferences" Condition="'$(SOC_GAME_DIR)' == ''">
+    <Error Text="SOC_GAME_DIR is not set. Point it at the Songs of Conquest install root after BepInEx is installed." />
+  </Target>
+</Project>
