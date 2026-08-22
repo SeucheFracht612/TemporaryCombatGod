@@ -52,6 +52,13 @@ namespace SocRlBridge.Game
             public bool DurationIsDirty;
         }
 
+        private sealed class BattleStartUnitsSnapshot
+        {
+            public bool Complete;
+            public Dictionary<int, int> UnitsByTroopId = new Dictionary<int, int>();
+            public Dictionary<int, int> TeamByTroopId = new Dictionary<int, int>();
+        }
+
         private sealed class SnapshotRecord
         {
             public string BattleIdentifier;
@@ -141,13 +148,13 @@ namespace SocRlBridge.Game
                     search_ready = false,
                     deterministic_replay = false,
                     live_restore_renderer_safe = false,
-                    observation_schema = "soc-battle/0.4.1",
+                    observation_schema = "soc-battle/0.5.1",
                     raw_observation_schema = "soc-battle-raw/1",
                     action_schema = "soc-actions/0.4.2-factorized1",
                     action_surface_complete = false,
                     spell_action_encoding = "factorized",
                     supported_action_types = Array.Empty<string>(),
-                    adapter = "reflection-v0.4.5.8",
+                    adapter = "reflection-v0.5.1.1",
                     binding_error = error ?? _lastBindingError
                 };
             }
@@ -199,13 +206,13 @@ namespace SocRlBridge.Game
                 search_ready_status = "runtime_qualification_required",
                 live_restore_renderer_safe = false,
                 simulation_backend = "claimed-server-battle-container",
-                observation_schema = "soc-battle/0.4.1",
+                observation_schema = "soc-battle/0.5.1",
                 raw_observation_schema = "soc-battle-raw/1",
                 action_schema = "soc-actions/0.4.2-factorized1",
                 action_surface_complete = true,
                 spell_action_encoding = "factorized",
                 supported_action_types = new[] { "move", "attack", "wait", "end_turn", "cast_spell", "use_troop_ability" },
-                adapter = "reflection-v0.4.5.8",
+                adapter = "reflection-v0.5.1.1",
                 battle_identifier = battle.BattleIdentifier
             };
         }
@@ -350,6 +357,7 @@ namespace SocRlBridge.Game
             var sourceSerialized = source.Serialize();
             var sourceHash = Sha256(sourceSerialized);
             var sourceBacteriaRuntime = source.CaptureBacteriaRuntimeSnapshot();
+            var sourceBattleStartUnits = source.CaptureBattleStartUnits();
             var sourceRandomState = UnityEngine.Random.state;
             var requestedId = parameters?["simulation_id"]?.Value<string>();
             var simulationId = string.IsNullOrWhiteSpace(requestedId)
@@ -419,7 +427,7 @@ namespace SocRlBridge.Game
                     throw new InvalidOperationException(
                         "BattleManager claimed " + simulationId + " but returned no server facade.");
 
-                var simulation = new BattleFacadeHandle(serverFacade, _serverBattleManager);
+                var simulation = new BattleFacadeHandle(serverFacade, _serverBattleManager, sourceBattleStartUnits);
                 simulation.Deserialize(sourceSerialized);
 
                 // Deserialize copies the source battle identifier as part of the JSON.
@@ -1508,13 +1516,14 @@ namespace SocRlBridge.Game
                 var attackingTeamId = battle.AttackingTeamId;
                 var defendingTeamId = battle.DefendingTeamId;
                 var size = battle.Size;
-                var cells = battle.BoardSnapshot();
+                var map = battle.MapSnapshot();
                 var round = battle.CurrentRound;
                 var turn = battle.CurrentTurn;
                 var teams = battle.TeamSnapshot();
                 var troops = battle.TroopSnapshot();
                 var commanders = battle.CommanderSnapshot();
                 var initiative = battle.QueueSnapshot();
+                var result = battle.BattleResultSnapshot();
 
                 var materializedSerialized = battle.Serialize();
                 var materializedHash = Sha256(materializedSerialized);
@@ -1530,9 +1539,13 @@ namespace SocRlBridge.Game
                     continue;
                 }
 
+                var missingSemantics = new List<string> { "spells", "troop_abilities" };
+                if (!map.TerrainComplete) missingSemantics.Add("terrain_layers");
+                if (!map.MapEntitiesComplete) missingSemantics.Add("map_entity_geometry");
+
                 var observation = new
                 {
-                    schema = "soc-battle/0.4.1",
+                    schema = "soc-battle/0.5.1",
                     // `control` is RPC coordination metadata, deliberately separated
                     // from the semantic payload so policy encoders can drop it wholesale.
                     control = new
@@ -1552,7 +1565,8 @@ namespace SocRlBridge.Game
                     {
                         width = size.x,
                         height = size.y,
-                        cells
+                        map_type = map.MapType,
+                        cells = map.Cells
                     },
                     turn = new
                     {
@@ -1565,12 +1579,16 @@ namespace SocRlBridge.Game
                     troops,
                     commanders,
                     initiative,
+                    map_entities = map.Entities,
+                    result,
                     completeness = new
                     {
-                        terrain = "core",
+                        terrain = map.TerrainComplete ? "layers_and_static_walkability" : "partial",
+                        map_entities = map.MapEntitiesComplete ? "visible_geometry_identity_health" : "partial",
                         troops = "core",
                         commanders = "identity_and_essence",
-                        missing = new[] { "spells", "troop_abilities", "map_entities", "battle_result" }
+                        battle_result = "outcome_and_casualties",
+                        missing = missingSemantics.ToArray()
                     }
                 };
 
@@ -2713,12 +2731,18 @@ namespace SocRlBridge.Game
 
             private readonly object _facade;
             private readonly object _battleManager;
+            private readonly BattleStartUnitsSnapshot _battleStartUnitsOverride;
             private Type _spellTypesRuntimeType;
+            private StaticBattleMapCapture _staticBattleMap;
 
-            public BattleFacadeHandle(object facade, object battleManager = null)
+            public BattleFacadeHandle(
+                object facade,
+                object battleManager = null,
+                BattleStartUnitsSnapshot battleStartUnitsOverride = null)
             {
                 _facade = facade ?? throw new ArgumentNullException(nameof(facade));
                 _battleManager = battleManager;
+                _battleStartUnitsOverride = battleStartUnitsOverride;
             }
 
             private object Commands => GetMember(_facade, "Commands");
@@ -2727,8 +2751,44 @@ namespace SocRlBridge.Game
             private object Commanders => GetMember(_facade, "Commanders");
             private object Queue => GetMember(_facade, "Queue");
             private object Level => GetMember(_facade, "Level");
+            private object MapEntities => GetMember(_facade, "MapEntities");
             private object Spell => GetMember(_facade, "Spell");
             private object State => GetMember(_facade, "State");
+
+            public sealed class BattleMapCapture
+            {
+                public string MapType;
+                public List<object> Cells = new List<object>();
+                public List<object> Entities = new List<object>();
+                public bool TerrainComplete = true;
+                public bool MapEntitiesComplete = true;
+            }
+
+            private sealed class StaticBattleMapCapture
+            {
+                public Vector2Int Size;
+                public string MapType;
+                public bool TerrainComplete = true;
+                public List<StaticBattleMapCellCapture> Cells = new List<StaticBattleMapCellCapture>();
+            }
+
+            private sealed class StaticBattleMapCellCapture
+            {
+                public Vector2Int Position;
+                public object PositionPayload;
+                public int? Elevation;
+                public bool? WalkableStatic;
+                public object TerrainPayload;
+            }
+
+            private sealed class MapEntityCapture
+            {
+                public int Id;
+                public Vector2Int Position;
+                public List<Vector2Int> BlockingPoints = new List<Vector2Int>();
+                public List<Vector2Int> InteractionPoints = new List<Vector2Int>();
+                public object Payload;
+            }
 
             public string BattleIdentifier => Convert.ToString(GetMember(_facade, "BattleIdentifier"));
             public int InstanceRandomSeed => Convert.ToInt32(GetMember(_facade, "InstanceRandomSeed"));
@@ -2776,9 +2836,43 @@ namespace SocRlBridge.Game
                 return result;
             }
 
-            public List<object> BoardSnapshot()
+            public BattleMapCapture MapSnapshot()
             {
-                var result = new List<object>();
+                // Terrain layers and static walkability are immutable for the lifetime
+                // of a battle in the supported SoC build. Capturing them through the
+                // reflection facade costs ~10 method dispatches per tile, so doing that
+                // on every observation dominates search-step latency. Cache only this
+                // truly static layer; troop occupancy and map-entity state remain live.
+                var staticMap = StaticBattleMapSnapshot();
+                var capture = new BattleMapCapture
+                {
+                    MapType = staticMap.MapType,
+                    TerrainComplete = staticMap.TerrainComplete
+                };
+
+                var entities = CaptureMapEntities(capture, staticMap.Size)
+                    .OrderBy(entity => entity.Id)
+                    .ToList();
+                capture.Entities.AddRange(entities.Select(entity => entity.Payload));
+
+                var allEntityPoints = new Dictionary<Vector2Int, List<int>>();
+                var blockingEntityPoints = new Dictionary<Vector2Int, List<int>>();
+                var interactionEntityPoints = new Dictionary<Vector2Int, List<int>>();
+                foreach (var entity in entities)
+                {
+                    AddPointEntity(allEntityPoints, entity.Position, entity.Id);
+                    foreach (var point in entity.BlockingPoints)
+                    {
+                        AddPointEntity(allEntityPoints, point, entity.Id);
+                        AddPointEntity(blockingEntityPoints, point, entity.Id);
+                    }
+                    foreach (var point in entity.InteractionPoints)
+                    {
+                        AddPointEntity(allEntityPoints, point, entity.Id);
+                        AddPointEntity(interactionEntityPoints, point, entity.Id);
+                    }
+                }
+
                 var occupants = new Dictionary<Vector2Int, int>();
                 foreach (var troop in Enumerate(TryMember(Troops, "All")))
                 {
@@ -2790,24 +2884,342 @@ namespace SocRlBridge.Game
                         occupants[position.Value] = id.Value;
                 }
 
+                foreach (var cell in staticMap.Cells)
+                {
+                    int occupant;
+                    var hasOccupant = occupants.TryGetValue(cell.Position, out occupant);
+                    capture.Cells.Add(new
+                    {
+                        position = cell.PositionPayload,
+                        elevation = cell.Elevation,
+                        walkable_static = cell.WalkableStatic,
+                        terrain = cell.TerrainPayload,
+                        occupant_troop_id = hasOccupant ? (int?)occupant : null,
+                        map_entity_ids = PointEntityIds(allEntityPoints, cell.Position),
+                        blocking_map_entity_ids = PointEntityIds(blockingEntityPoints, cell.Position),
+                        interaction_map_entity_ids = PointEntityIds(interactionEntityPoints, cell.Position)
+                    });
+                }
+
+                return capture;
+            }
+
+            private StaticBattleMapCapture StaticBattleMapSnapshot()
+            {
+                if (_staticBattleMap != null) return _staticBattleMap;
+
                 var size = Size;
+                var capture = new StaticBattleMapCapture
+                {
+                    Size = size,
+                    MapType = StableIdentifier(TryMember(Level, "MapType"))
+                };
+
                 for (var y = 0; y < size.y; y++)
                 {
                     for (var x = 0; x < size.x; x++)
                     {
                         var point = new Vector2Int(x, y);
-                        int occupant;
-                        var hasOccupant = occupants.TryGetValue(point, out occupant);
-                        result.Add(new
+                        var themeId = NullableInt(TryInvoke(Level, "GetTheme", point));
+                        var typeId = NullableInt(TryInvoke(Level, "GetType", point));
+                        var customTypeId = NullableInt(TryInvoke(Level, "GetCustomType", point));
+                        var decorationId = NullableInt(TryInvoke(Level, "GetDecoration", point));
+                        var effectId = NullableInt(TryInvoke(Level, "GetEffect", point));
+                        var waterId = NullableInt(TryInvoke(Level, "GetWater", point));
+                        var standaloneDecorationId = NullableInt(TryInvoke(Level, "GetStandaloneDecoration", point));
+                        var roadId = NullableInt(TryInvoke(Level, "GetRoad", point));
+                        var bridgeId = NullableInt(TryInvoke(Level, "GetBridge", point));
+                        var elevation = NullableInt(TryInvoke(Level, "GetElevation", point));
+                        var walkableStatic = NullableBool(TryInvoke(Level, "IsWalkableStatic", point));
+
+                        if (!themeId.HasValue || !typeId.HasValue || !customTypeId.HasValue ||
+                            !decorationId.HasValue || !effectId.HasValue || !waterId.HasValue ||
+                            !standaloneDecorationId.HasValue || !roadId.HasValue || !bridgeId.HasValue ||
+                            !elevation.HasValue || !walkableStatic.HasValue)
                         {
-                            position = Point(point),
-                            elevation = NullableInt(TryInvoke(Level, "GetElevation", point)),
-                            walkable_static = NullableBool(TryInvoke(Level, "IsWalkableStatic", point)),
-                            occupant_troop_id = hasOccupant ? (int?)occupant : null
+                            capture.TerrainComplete = false;
+                        }
+
+                        capture.Cells.Add(new StaticBattleMapCellCapture
+                        {
+                            Position = point,
+                            PositionPayload = Point(point),
+                            Elevation = elevation,
+                            WalkableStatic = walkableStatic,
+                            TerrainPayload = new
+                            {
+                                theme_id = themeId,
+                                type_id = typeId,
+                                custom_type_id = customTypeId,
+                                decoration_id = decorationId,
+                                effect_id = effectId,
+                                water_id = waterId,
+                                standalone_decoration_id = standaloneDecorationId,
+                                road_id = roadId,
+                                bridge_id = bridgeId
+                            }
                         });
                     }
                 }
+
+                _staticBattleMap = capture;
+                return capture;
+            }
+
+            private List<MapEntityCapture> CaptureMapEntities(BattleMapCapture mapCapture, Vector2Int size)
+            {
+                var result = new List<MapEntityCapture>();
+                var allStates = TryMember(MapEntities, "AllStates");
+                if (allStates == null)
+                {
+                    mapCapture.MapEntitiesComplete = false;
+                    return result;
+                }
+
+                foreach (var state in Enumerate(allStates))
+                {
+                    if (state == null) continue;
+                    var id = FirstInt(state, "Id");
+                    var blueprintId = FirstInt(state, "BlueprintId");
+                    var position = NullablePoint(TryMember(state, "Position"));
+                    var enabled = FirstBool(state, "IsEnabled");
+                    var visible = FirstBool(state, "IsVisibleInGame");
+                    var rawCategory = StableIdentifier(TryMember(state, "Category"));
+
+                    if (!id.HasValue || !blueprintId.HasValue || !position.HasValue ||
+                        !enabled.HasValue || !visible.HasValue || string.IsNullOrWhiteSpace(rawCategory))
+                    {
+                        mapCapture.MapEntitiesComplete = false;
+                        continue;
+                    }
+                    if (!ShouldExposeMapEntity(enabled.Value, visible.Value, rawCategory))
+                        continue;
+                    if (!IsWithin(size, position.Value))
+                    {
+                        mapCapture.MapEntitiesComplete = false;
+                        continue;
+                    }
+
+                    var category = SnakeCase(rawCategory);
+                    var categoryBlocks = MapEntityCategoryBlocks(rawCategory);
+                    var rawComponentData = TryMember(state, "_componentData");
+                    if (rawComponentData == null)
+                    {
+                        // Without the overridable component data we cannot tell a
+                        // genuinely non-blocking entity from a geometry read failure.
+                        // Omit it and mark the map semantics partial rather than
+                        // inventing an empty footprint.
+                        mapCapture.MapEntitiesComplete = false;
+                        continue;
+                    }
+                    var componentData = Enumerate(rawComponentData).ToList();
+
+                    var location = FindComponentData(componentData, "LocationComponentOverridableData");
+                    var interaction = FindComponentData(componentData, "BattleInteractableComponentOverridableData");
+                    var healthData = FindComponentData(componentData, "HealthComponentOverridableData");
+                    var claimable = FindComponentData(componentData, "BattleClaimableComponentOverridableData");
+
+                    var rawBlockingStatus = StableIdentifier(TryMember(location, "Status"));
+                    var blockingMode = EffectiveBlockingMode(categoryBlocks, rawBlockingStatus);
+                    if (string.Equals(blockingMode, "unknown", StringComparison.Ordinal))
+                        mapCapture.MapEntitiesComplete = false;
+
+                    var blockingPoints = new List<Vector2Int>();
+                    if (!string.Equals(blockingMode, "none", StringComparison.Ordinal))
+                    {
+                        foreach (var local in ReadPointList(TryMember(location, "LocalBlockingPoints")))
+                        {
+                            var global = position.Value + local;
+                            if (IsWithin(size, global)) blockingPoints.Add(global);
+                        }
+                    }
+                    blockingPoints = DistinctPoints(blockingPoints);
+
+                    var interactionPoints = new List<Vector2Int>();
+                    // BattleMapEntityCache exits early for Location BlocksNone and only
+                    // registers interaction points for categories SoC considers blocking.
+                    if (categoryBlocks && !string.Equals(rawBlockingStatus, "BlocksNone", StringComparison.Ordinal))
+                    {
+                        foreach (var local in ReadPointList(TryMember(interaction, "LocalInteractionPoints")))
+                        {
+                            var global = position.Value + local;
+                            if (IsWithin(size, global)) interactionPoints.Add(global);
+                        }
+                    }
+                    interactionPoints = DistinctPoints(interactionPoints);
+
+                    int? ownerTeamId = null;
+                    var claimedTeamId = FirstInt(claimable, "ClaimedTeamId");
+                    if (claimedTeamId.HasValue && claimedTeamId.Value >= 0)
+                        ownerTeamId = claimedTeamId.Value;
+
+                    object health = null;
+                    if (healthData != null)
+                    {
+                        var maxHealth = FirstInt(healthData, "MaxHealth");
+                        var healthLost = FirstInt(healthData, "HealthLost");
+                        if (maxHealth.HasValue && healthLost.HasValue && maxHealth.Value >= 0 && healthLost.Value >= 0)
+                        {
+                            health = new
+                            {
+                                current = Math.Max(0, maxHealth.Value - healthLost.Value),
+                                max = maxHealth.Value,
+                                lost = healthLost.Value
+                            };
+                        }
+                        else
+                        {
+                            mapCapture.MapEntitiesComplete = false;
+                        }
+                    }
+
+                    string nameKey = null;
+                    try
+                    {
+                        var details = TryInvoke(MapEntities, "GetDetailsFromId", id.Value);
+                        var blueprint = TryMember(details, "Blueprint");
+                        nameKey = FirstString(blueprint, "NameKey");
+                    }
+                    catch
+                    {
+                        // Blueprint identity remains available through blueprint_id even
+                        // if a future compatible build changes the details facade.
+                    }
+
+                    var entity = new MapEntityCapture
+                    {
+                        Id = id.Value,
+                        Position = position.Value,
+                        BlockingPoints = blockingPoints,
+                        InteractionPoints = interactionPoints
+                    };
+                    entity.Payload = new
+                    {
+                        id = id.Value,
+                        blueprint_id = blueprintId.Value,
+                        name_key = nameKey,
+                        category,
+                        position = Point(position.Value),
+                        enabled = enabled.Value,
+                        visible = visible.Value,
+                        owner_team_id = ownerTeamId,
+                        blocking = new
+                        {
+                            mode = blockingMode,
+                            points = blockingPoints.Select(Point).ToArray()
+                        },
+                        interaction_points = interactionPoints.Select(Point).ToArray(),
+                        health
+                    };
+                    result.Add(entity);
+                }
+
                 return result;
+            }
+
+            private static object FindComponentData(IEnumerable<object> components, string typeName)
+            {
+                return components.FirstOrDefault(component =>
+                    component != null && string.Equals(component.GetType().Name, typeName, StringComparison.Ordinal));
+            }
+
+            private static List<Vector2Int> ReadPointList(object value)
+            {
+                var result = new List<Vector2Int>();
+                foreach (var item in Enumerate(value))
+                {
+                    var point = NullablePoint(item);
+                    if (point.HasValue) result.Add(point.Value);
+                }
+                return result;
+            }
+
+            private static List<Vector2Int> DistinctPoints(IEnumerable<Vector2Int> points)
+            {
+                return points.Distinct().OrderBy(point => point.y).ThenBy(point => point.x).ToList();
+            }
+
+            private static bool IsWithin(Vector2Int size, Vector2Int point)
+            {
+                return point.x >= 0 && point.y >= 0 && point.x < size.x && point.y < size.y;
+            }
+
+            private static void AddPointEntity(
+                Dictionary<Vector2Int, List<int>> index,
+                Vector2Int point,
+                int entityId)
+            {
+                if (!index.TryGetValue(point, out var ids))
+                {
+                    ids = new List<int>();
+                    index[point] = ids;
+                }
+                if (!ids.Contains(entityId)) ids.Add(entityId);
+            }
+
+            private static int[] PointEntityIds(Dictionary<Vector2Int, List<int>> index, Vector2Int point)
+            {
+                if (!index.TryGetValue(point, out var ids)) return Array.Empty<int>();
+                return ids.OrderBy(id => id).ToArray();
+            }
+
+            private static bool ShouldExposeMapEntity(bool enabled, bool visible, string category)
+            {
+                if (!enabled || !visible) return false;
+                switch (category)
+                {
+                    case "Utility":
+                    case "AI":
+                    case "Developer":
+                    case "Hidden":
+                    case "Trigger":
+                        return false;
+                    default:
+                        return true;
+                }
+            }
+
+            private static bool MapEntityCategoryBlocks(string category)
+            {
+                switch (category)
+                {
+                    case "Utility":
+                    case "Hidden":
+                    case "Trigger":
+                    case "Artistic":
+                        return false;
+                    default:
+                        return true;
+                }
+            }
+
+            private static string EffectiveBlockingMode(bool categoryBlocks, string status)
+            {
+                if (!categoryBlocks || string.IsNullOrWhiteSpace(status)) return "none";
+                switch (status)
+                {
+                    case "BlocksAll": return "all";
+                    case "BlocksNone": return "none";
+                    case "BlocksNotPartners": return "non_partners";
+                    default: return "unknown";
+                }
+            }
+
+            private static string SnakeCase(string value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return null;
+                var builder = new StringBuilder(value.Length + 8);
+                for (var i = 0; i < value.Length; i++)
+                {
+                    var ch = value[i];
+                    if (char.IsUpper(ch) && i > 0 &&
+                        (char.IsLower(value[i - 1]) || char.IsDigit(value[i - 1])))
+                    {
+                        builder.Append('_');
+                    }
+                    builder.Append(char.ToLowerInvariant(ch));
+                }
+                return builder.ToString();
             }
 
             public List<object> TeamSnapshot()
@@ -2888,6 +3300,201 @@ namespace SocRlBridge.Game
                     });
                 }
                 return result;
+            }
+
+            public object BattleResultSnapshot()
+            {
+                var attackerTeamId = AttackingTeamId;
+                var defenderTeamId = DefendingTeamId;
+                var attackerAliveStacks = 0;
+                var defenderAliveStacks = 0;
+                var attackerUnitsRemaining = 0;
+                var defenderUnitsRemaining = 0;
+
+                foreach (var troop in Enumerate(TryMember(Troops, "All")))
+                {
+                    if (troop == null) continue;
+                    var teamId = FirstInt(troop, "TeamId", "TeamID");
+                    var stats = TryMember(troop, "Stats");
+                    var size = NullableInt(stats == null ? null : TryMember(stats, "Size"));
+                    if (!teamId.HasValue || !size.HasValue || size.Value <= 0) continue;
+
+                    if (teamId.Value == attackerTeamId)
+                    {
+                        attackerAliveStacks++;
+                        attackerUnitsRemaining += size.Value;
+                    }
+                    else if (teamId.Value == defenderTeamId)
+                    {
+                        defenderAliveStacks++;
+                        defenderUnitsRemaining += size.Value;
+                    }
+                }
+
+                var attackerAlive = attackerAliveStacks > 0;
+                var defenderAlive = defenderAliveStacks > 0;
+                var attackerOutcome = BattleOutcomeName(attackerAlive, defenderAlive);
+                var defenderOutcome = BattleOutcomeName(defenderAlive, attackerAlive);
+                var terminal = !string.Equals(attackerOutcome, "inconclusive", StringComparison.Ordinal);
+
+                int? winnerTeamId = null;
+                int? loserTeamId = null;
+                if (string.Equals(attackerOutcome, "victory", StringComparison.Ordinal))
+                {
+                    winnerTeamId = attackerTeamId;
+                    loserTeamId = defenderTeamId;
+                }
+                else if (string.Equals(defenderOutcome, "victory", StringComparison.Ordinal))
+                {
+                    winnerTeamId = defenderTeamId;
+                    loserTeamId = attackerTeamId;
+                }
+
+                var startUnits = _battleStartUnitsOverride ?? CaptureBattleStartUnits();
+                var attackerCasualties = CasualtySummary(startUnits, attackerTeamId);
+                var defenderCasualties = CasualtySummary(startUnits, defenderTeamId);
+                var casualtiesComplete = Convert.ToBoolean(attackerCasualties["complete"]) &&
+                                          Convert.ToBoolean(defenderCasualties["complete"]);
+
+                return new
+                {
+                    terminal,
+                    finalized = IsBattleFinalized,
+                    winner_team_id = winnerTeamId,
+                    loser_team_id = loserTeamId,
+                    draw = string.Equals(attackerOutcome, "draw", StringComparison.Ordinal),
+                    outcomes = new object[]
+                    {
+                        new
+                        {
+                            team_id = attackerTeamId,
+                            role = "attacker",
+                            outcome = attackerOutcome,
+                            alive_stacks = attackerAliveStacks,
+                            units_remaining = attackerUnitsRemaining
+                        },
+                        new
+                        {
+                            team_id = defenderTeamId,
+                            role = "defender",
+                            outcome = defenderOutcome,
+                            alive_stacks = defenderAliveStacks,
+                            units_remaining = defenderUnitsRemaining
+                        }
+                    },
+                    casualties = new
+                    {
+                        complete = casualtiesComplete,
+                        teams = new object[] { attackerCasualties, defenderCasualties }
+                    }
+                };
+            }
+
+            public BattleStartUnitsSnapshot CaptureBattleStartUnits()
+            {
+                var snapshot = new BattleStartUnitsSnapshot();
+                try
+                {
+                    if (_battleManager == null) return snapshot;
+                    var manager = TryInvoke(_battleManager, "GetBattleStatisticsManager", BattleIdentifier);
+                    var statistics = manager == null ? null : TryInvoke(manager, "Get");
+                    if (statistics == null) return snapshot;
+
+                    var attacker = TryMember(statistics, "Attacker");
+                    var defender = TryMember(statistics, "Defender");
+                    var attackerComplete = CaptureTeamStartUnits(attacker, AttackingTeamId, snapshot);
+                    var defenderComplete = CaptureTeamStartUnits(defender, DefendingTeamId, snapshot);
+                    snapshot.Complete = attackerComplete && defenderComplete;
+                }
+                catch
+                {
+                    // Starting troop sizes are auxiliary player-visible history. A
+                    // compatible game build that cannot expose them gets an explicit
+                    // incomplete casualty payload rather than guessed values.
+                }
+                return snapshot;
+            }
+
+            private static bool CaptureTeamStartUnits(
+                object teamStatistics,
+                int fallbackTeamId,
+                BattleStartUnitsSnapshot snapshot)
+            {
+                if (teamStatistics == null) return false;
+                var teamId = FirstInt(teamStatistics, "TeamId") ?? fallbackTeamId;
+                var rawTroops = TryMember(teamStatistics, "Troops");
+                if (rawTroops == null) return false;
+
+                var complete = true;
+                foreach (var troopStats in Enumerate(rawTroops))
+                {
+                    if (troopStats == null)
+                    {
+                        complete = false;
+                        continue;
+                    }
+                    var id = FirstInt(troopStats, "Id");
+                    var unitsBefore = FirstInt(troopStats, "UnitsBeforeFight");
+                    if (!id.HasValue || !unitsBefore.HasValue || unitsBefore.Value < 0)
+                    {
+                        complete = false;
+                        continue;
+                    }
+                    snapshot.UnitsByTroopId[id.Value] = unitsBefore.Value;
+                    snapshot.TeamByTroopId[id.Value] = teamId;
+                }
+                return complete;
+            }
+
+            private Dictionary<string, object> CasualtySummary(BattleStartUnitsSnapshot startUnits, int teamId)
+            {
+                var trackedIds = startUnits.TeamByTroopId
+                    .Where(x => x.Value == teamId && startUnits.UnitsByTroopId.ContainsKey(x.Key))
+                    .Select(x => x.Key)
+                    .OrderBy(x => x)
+                    .ToArray();
+                var before = 0;
+                var remaining = 0;
+                var lost = 0;
+                var complete = startUnits.Complete;
+
+                foreach (var troopId in trackedIds)
+                {
+                    var unitsBefore = startUnits.UnitsByTroopId[troopId];
+                    before += unitsBefore;
+                    var currentTroop = TryInvoke(Troops, "Get", troopId);
+                    var currentSize = 0;
+                    if (currentTroop != null)
+                    {
+                        var currentStats = TryMember(currentTroop, "Stats");
+                        var size = NullableInt(currentStats == null ? null : TryMember(currentStats, "Size"));
+                        if (!size.HasValue)
+                        {
+                            complete = false;
+                            continue;
+                        }
+                        currentSize = Math.Max(0, size.Value);
+                    }
+                    remaining += currentSize;
+                    lost += Math.Max(0, unitsBefore - currentSize);
+                }
+
+                return new Dictionary<string, object>
+                {
+                    ["team_id"] = teamId,
+                    ["complete"] = complete,
+                    ["tracked_stacks"] = trackedIds.Length,
+                    ["units_before_fight"] = complete ? (object)before : null,
+                    ["units_remaining_tracked"] = complete ? (object)remaining : null,
+                    ["units_lost"] = complete ? (object)lost : null
+                };
+            }
+
+            private static string BattleOutcomeName(bool ownTeamHasLivingTroops, bool otherTeamHasLivingTroops)
+            {
+                if (ownTeamHasLivingTroops)
+                    return otherTeamHasLivingTroops ? "inconclusive" : "victory";
+                return otherTeamHasLivingTroops ? "defeat" : "draw";
             }
 
             public List<object> CommanderSnapshot()

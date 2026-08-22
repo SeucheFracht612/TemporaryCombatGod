@@ -4,15 +4,15 @@ Research platform for reinforcement-learning and search agents in **Songs of Con
 
 The project goal for **1.0 is not a trained agent**. 1.0 is the clean, reproducible environment from which serious RL/search work can start: semantic observations/actions, deterministic simulation, automated battle lifecycle, benchmarks, and a documented public API.
 
-## Current milestone: v0.4
+## Current milestone: v0.5
 
-v0.4 turns the proof-of-concept bridge into the beginning of that public API:
+v0.5 builds complete player-facing battle semantics on top of the now-qualified deterministic simulation runtime:
 
 - versioned JSON-lines RPC over localhost (`127.0.0.1:47111`)
 - BepInEx bridge with reflection-only access to SoC internals
 - automatic rebinding when SoC replaces battle scenes/containers
 - explicit **Live** vs **Simulation** Python interfaces
-- player-legal semantic observation schema (`soc-battle/0.4.1`) with control metadata separated from policy data
+- player-legal semantic observation schema (`soc-battle/0.5.1`) with control metadata separated from policy data
 - raw authoritative observation kept as an explicit debug endpoint
 - race-safe complete battle action sets (`soc-actions/0.4.2-factorized1`) carrying the state hash + active actor
 - stale-action rejection instead of crashing when the built-in AI/turn system advances first
@@ -25,6 +25,9 @@ v0.4 turns the proof-of-concept bridge into the beginning of that public API:
 - factorized spell choices + troop-ability actions generated from SoC's own targeting/validator paths
 - attackable battle-map entities covered by the semantic `attack` action
 - deterministic fake bridge + end-to-end tests
+- v0.5.0 explicit terminal/winner/loser/team-outcome/casualty observation payload
+- v0.5.1 normalized terrain layers + visible map-entity geometry, interaction/blocking footprints, health, and ownership
+- v0.5.1.1 caches immutable terrain/static-walkability capture per battle facade so search steps do not re-reflect the full grid
 
 Spell enumeration is exhaustive for the currently supported target shapes and reports `complete=false` instead of silently truncating if a future game build exceeds the bounded candidate enumerator.
 
@@ -123,23 +126,25 @@ soc-rl branch-test --allow-attached-branching --repeats 3
 
 The branch test repeatedly evaluates the same concrete action from the same snapshot through the atomic branch RPC, verifies identical authoritative successor hashes/outcomes, confirms the live base hash never changes, and releases temporary snapshots. Factorized spells are resolved once inside the bridge for regression tests, then the exact concrete cast is replayed. See [`docs/SIMULATION.md`](docs/SIMULATION.md) and [`docs/REGRESSION_SCENARIOS.md`](docs/REGRESSION_SCENARIOS.md).
 
-## Public contracts in v0.4
+## Public contracts
 
 ### Normalized observation
 
-`battle.observe` returns the project-owned semantic contract rather than SoC's giant internal serializer graph. v0.4.1 includes battlefield cells/elevation, teams, core troop state, commanders + essence, and initiative. RPC-only state hashes/identifiers live under `control`; the Python `policy_view()` helper removes them before model encoding.
+`battle.observe` returns the project-owned semantic contract rather than SoC's giant internal serializer graph. v0.5.1 includes terrain-layer semantics, static terrain walkability, visible battle-map entities and their blocking/interaction geometry, teams, core troop state, commanders + essence, initiative, and the explicit battle-result/casualty payload introduced in v0.5.0. RPC-only state hashes/identifiers live under `control`; the Python `policy_view()` helper removes them before model encoding.
 
 ```json
 {
-  "schema": "soc-battle/0.4.1",
+  "schema": "soc-battle/0.5.1",
   "control": {"battle_identifier": "...", "state_hash": "..."},
   "battle": {"active": true, "attacking_team_id": 0, "defending_team_id": 8},
-  "board": {"width": 13, "height": 9, "cells": []},
+  "board": {"map_type": "Battle", "width": 13, "height": 9, "cells": []},
   "turn": {"round": 0, "turn_index": 3, "active_troop_id": 6, "active_team_id": 0},
   "teams": [],
   "troops": [],
   "commanders": [],
-  "initiative": []
+  "initiative": [],
+  "map_entities": [],
+  "result": {"terminal": false, "winner_team_id": null, "casualties": {"complete": true, "teams": []}}
 }
 ```
 
@@ -197,6 +202,16 @@ Success:
 ## Public-repository hygiene
 
 Do **not** commit or redistribute Songs of Conquest DLLs or decompiled game source. Reverse-engineering output is local interoperability tooling only and is ignored by git. The public repository should contain only original CombatGod code, documentation, tests, and scripts.
+
+v0.5.0 starts the complete-battle-semantics phase with normalized battle results.
+v0.5.1 adds the player-visible battlefield itself: terrain-layer IDs and static
+walkability per cell plus normalized visible map entities with exact blocking and
+interaction footprints, optional health, and claimable-team ownership. Hidden,
+AI, utility, trigger, and developer entities remain outside the policy contract.
+
+v0.5.1.1 is a schema-preserving performance hotfix: immutable terrain layers and
+static walkability are captured once per battle facade, while troop occupancy and
+map-entity geometry/health/ownership remain live on every observation.
 
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the path to 1.0 and [`docs/SIMULATION.md`](docs/SIMULATION.md) for the v0.4.5.8 simulation/qualification contract.
 

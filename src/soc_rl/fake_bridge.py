@@ -58,6 +58,18 @@ class FakeBattle:
         terminal = self.terminal()
         a_alive = self.a_hp > 0
         b_alive = self.b_hp > 0
+        if a_alive and b_alive:
+            a_outcome = b_outcome = "draw" if terminal else "inconclusive"
+            winner_team_id = loser_team_id = None
+        elif a_alive:
+            a_outcome, b_outcome = "victory", "defeat"
+            winner_team_id, loser_team_id = 0, 1
+        elif b_alive:
+            a_outcome, b_outcome = "defeat", "victory"
+            winner_team_id, loser_team_id = 1, 0
+        else:
+            a_outcome = b_outcome = "draw"
+            winner_team_id = loser_team_id = None
         active_troop = None if terminal else self.active_troop
         active_team = None if terminal else self.active_team
         state_hash = self.state_hash()
@@ -77,24 +89,67 @@ class FakeBattle:
             "board": {
                 "width": 3,
                 "height": 1,
+                "map_type": "Battle",
                 "cells": [
                     {
                         "position": {"x": 0, "y": 0},
                         "elevation": 0,
                         "walkable_static": True,
+                        "terrain": {
+                            "theme_id": 0,
+                            "type_id": 3,
+                            "custom_type_id": 0,
+                            "decoration_id": 0,
+                            "effect_id": 0,
+                            "water_id": 0,
+                            "standalone_decoration_id": 0,
+                            "road_id": 0,
+                            "bridge_id": 0,
+                        },
                         "occupant_troop_id": 0 if a_alive else None,
+                        "map_entity_ids": [],
+                        "blocking_map_entity_ids": [],
+                        "interaction_map_entity_ids": [],
                     },
                     {
                         "position": {"x": 1, "y": 0},
                         "elevation": 0,
                         "walkable_static": True,
+                        "terrain": {
+                            "theme_id": 0,
+                            "type_id": 3,
+                            "custom_type_id": 0,
+                            "decoration_id": 0,
+                            "effect_id": 0,
+                            "water_id": 0,
+                            "standalone_decoration_id": 0,
+                            "road_id": 0,
+                            "bridge_id": 0,
+                        },
                         "occupant_troop_id": None,
+                        "map_entity_ids": [100],
+                        "blocking_map_entity_ids": [100],
+                        "interaction_map_entity_ids": [],
                     },
                     {
                         "position": {"x": 2, "y": 0},
                         "elevation": 0,
                         "walkable_static": True,
+                        "terrain": {
+                            "theme_id": 0,
+                            "type_id": 3,
+                            "custom_type_id": 0,
+                            "decoration_id": 0,
+                            "effect_id": 0,
+                            "water_id": 0,
+                            "standalone_decoration_id": 0,
+                            "road_id": 0,
+                            "bridge_id": 0,
+                        },
                         "occupant_troop_id": 1 if b_alive else None,
+                        "map_entity_ids": [],
+                        "blocking_map_entity_ids": [],
+                        "interaction_map_entity_ids": [],
                     },
                 ],
             },
@@ -160,11 +215,75 @@ class FakeBattle:
                     "starting_position": {"x": 0 if active_troop == 0 else 2, "y": 0},
                 }
             ],
+            "map_entities": [
+                {
+                    "id": 100,
+                    "blueprint_id": 7,
+                    "name_key": "BattleMapEntities/FakeBarrier/Name",
+                    "category": "obstacle",
+                    "position": {"x": 1, "y": 0},
+                    "enabled": True,
+                    "visible": True,
+                    "owner_team_id": None,
+                    "blocking": {
+                        "mode": "all",
+                        "points": [{"x": 1, "y": 0}],
+                    },
+                    "interaction_points": [],
+                    "health": {"current": 3, "max": 3, "lost": 0},
+                }
+            ],
+            "result": {
+                "terminal": terminal,
+                "finalized": terminal,
+                "winner_team_id": winner_team_id,
+                "loser_team_id": loser_team_id,
+                "draw": terminal and a_outcome == "draw",
+                "outcomes": [
+                    {
+                        "team_id": 0,
+                        "role": "attacker",
+                        "outcome": a_outcome,
+                        "alive_stacks": 1 if a_alive else 0,
+                        "units_remaining": 1 if a_alive else 0,
+                    },
+                    {
+                        "team_id": 1,
+                        "role": "defender",
+                        "outcome": b_outcome,
+                        "alive_stacks": 1 if b_alive else 0,
+                        "units_remaining": 1 if b_alive else 0,
+                    },
+                ],
+                "casualties": {
+                    "complete": True,
+                    "teams": [
+                        {
+                            "team_id": 0,
+                            "complete": True,
+                            "tracked_stacks": 1,
+                            "units_before_fight": 1,
+                            "units_remaining_tracked": 1 if a_alive else 0,
+                            "units_lost": 0 if a_alive else 1,
+                        },
+                        {
+                            "team_id": 1,
+                            "complete": True,
+                            "tracked_stacks": 1,
+                            "units_before_fight": 1,
+                            "units_remaining_tracked": 1 if b_alive else 0,
+                            "units_lost": 0 if b_alive else 1,
+                        },
+                    ],
+                },
+            },
             "completeness": {
-                "terrain": "core",
+                "terrain": "layers_and_static_walkability",
+                "map_entities": "visible_geometry_identity_health",
                 "troops": "core",
                 "commanders": "identity_and_essence",
-                "missing": ["spells", "troop_abilities", "map_entities", "battle_result"],
+                "battle_result": "outcome_and_casualties",
+                "missing": ["spells", "troop_abilities"],
             },
         }
 
@@ -520,7 +639,7 @@ class FakeBridgeState:
                     self.battle = previous
 
             if method == "ping":
-                return {"bridge": "fake", "bridge_version": "0.4.5.8", "protocol": PROTOCOL_VERSION}
+                return {"bridge": "fake", "bridge_version": "0.5.1.1", "protocol": PROTOCOL_VERSION}
             if method == "capabilities":
                 return {
                     "game_bound": False,

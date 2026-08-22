@@ -29,12 +29,13 @@ A 1.0 release does **not** need to contain a strong learned CombatGod model.
 
 ## v0.5 — Complete battle semantics
 
+- v0.5.0 explicit normalized battle result/winner/casualty payload
+- v0.5.1 normalized terrain layers + visible battle-map-entity geometry/health/ownership
+- v0.5.1.1 schema-preserving static-terrain observation cache for search throughput
 - finish any troop/stat fields still nullable across supported game builds
-- richer terrain/obstacles/map entities
 - spell availability and commander skills
 - expose spellbook/ability metadata in the normalized observation
 - harden action enumeration against future spell-definition changes
-- explicit battle result/winner/casualty payload
 - hidden-information policy documented and tested
 
 ## v0.6 — Automated battle lifecycle + simulation throughput

@@ -1,0 +1,1120 @@
+{
+  "configuration": {
+    "branch_repeats": 2,
+    "cycles": 1,
+    "memory_growth_limit_mb": 256.0,
+    "parallel_sims_requested": 1,
+    "quiescence_checks": 2,
+    "quiescence_interval": 0.05,
+    "required_action_types": [],
+    "spell_resolution_max_nodes": 4096,
+    "spell_resolution_timeout": 2.0,
+    "trajectory_depth": 8,
+    "trajectory_repeats": 2,
+    "tree_branching": 1,
+    "tree_depth": 1,
+    "tree_max_nodes": 2
+  },
+  "elapsed_ms": 40258.404144999986,
+  "global_action_types_not_present_in_position": [
+    "use_troop_ability"
+  ],
+  "global_regression_coverage_complete": false,
+  "live_battle": {
+    "after_hash": "826564262d77ef44a2547c9d35b61d3a46bbc43237615f2c41252f2845b4e981",
+    "battle_identifier": "759v439",
+    "before_hash": "826564262d77ef44a2547c9d35b61d3a46bbc43237615f2c41252f2845b4e981",
+    "unchanged": true
+  },
+  "memory": {
+    "growth_limit_bytes": 268435456,
+    "managed_heap_growth_bytes": -3817472,
+    "note": "working/private memory are process-level diagnostics; structural leak counts remain authoritative",
+    "private_memory_growth_bytes": 0,
+    "stable": true,
+    "working_set_growth_bytes": 0
+  },
+  "metrics_after": {
+    "active_battle_count": 1,
+    "frozen_simulation_count": 0,
+    "gc_collections": {
+      "gen0": 357,
+      "gen1": 357,
+      "gen2": 357
+    },
+    "live_snapshot_count": 0,
+    "managed_heap_bytes": 281006080,
+    "private_memory_bytes": 0,
+    "schema": "soc-sim-metrics/0.4.5",
+    "simulation_count": 0,
+    "simulation_snapshot_count": 0,
+    "snapshot_count": 0,
+    "suppressed_client_dispatch_messages_total": 0,
+    "timestamp_utc": "2026-08-22T09:10:54.1252758Z",
+    "working_set_bytes": 0
+  },
+  "metrics_before": {
+    "active_battle_count": 1,
+    "frozen_simulation_count": 0,
+    "gc_collections": {
+      "gen0": 144,
+      "gen1": 144,
+      "gen2": 144
+    },
+    "live_snapshot_count": 0,
+    "managed_heap_bytes": 284823552,
+    "private_memory_bytes": 0,
+    "schema": "soc-sim-metrics/0.4.5",
+    "simulation_count": 0,
+    "simulation_snapshot_count": 0,
+    "snapshot_count": 0,
+    "suppressed_client_dispatch_messages_total": 0,
+    "timestamp_utc": "2026-08-22T09:10:13.8630567Z",
+    "working_set_bytes": 0
+  },
+  "performance": {
+    "action_set": {
+      "count": 9,
+      "max_ms": 118.35934399982762,
+      "mean_ms": 105.34650144442519,
+      "min_ms": 99.43619699993178,
+      "p50_ms": 103.93990400007169,
+      "p95_ms": 115.68611599991527
+    },
+    "branch": {
+      "count": 4,
+      "max_ms": 296.0145699998975,
+      "mean_ms": 255.6383047499935,
+      "min_ms": 233.95899399997688,
+      "p50_ms": 246.2898275000498,
+      "p95_ms": 290.3197518999377
+    },
+    "sim_create": {
+      "count": 2,
+      "max_ms": 41.88317500006633,
+      "mean_ms": 38.43125900004907,
+      "min_ms": 34.979343000031804,
+      "p50_ms": 38.43125900004907,
+      "p95_ms": 41.537983400064604
+    },
+    "sim_destroy": {
+      "count": 2,
+      "max_ms": 36.97305199989387,
+      "mean_ms": 29.168221999952948,
+      "min_ms": 21.363392000012027,
+      "p50_ms": 29.168221999952948,
+      "p95_ms": 36.19256899989978
+    },
+    "step": {
+      "count": 9,
+      "max_ms": 41.39507800005049,
+      "mean_ms": 21.360643000055763,
+      "min_ms": 11.494032999962656,
+      "p50_ms": 16.786271999990277,
+      "p95_ms": 38.61430720003227
+    },
+    "tree_step": {
+      "count": 2,
+      "max_ms": 18.501987000036024,
+      "mean_ms": 16.684851500031073,
+      "min_ms": 14.867716000026121,
+      "p50_ms": 16.684851500031073,
+      "p95_ms": 18.32027345003553
+    }
+  },
+  "phases": {
+    "action_families": {
+      "available_action_types": [
+        "attack",
+        "cast_spell",
+        "end_turn",
+        "move",
+        "wait"
+      ],
+      "coverage_complete_for_position": false,
+      "deterministic": true,
+      "known_action_types_not_available": [
+        "use_troop_ability"
+      ],
+      "live_unchanged": true,
+      "required_action_types": [],
+      "required_action_types_missing": [],
+      "required_coverage_complete": true,
+      "resolution_issues": [
+        {
+          "incomplete": false,
+          "incomplete_reason": null,
+          "resolution_exhausted": true,
+          "resolution_nodes": 686,
+          "spell": "ExplosiveSeeds",
+          "stale_action": false
+        }
+      ],
+      "tested_action_types": [
+        "attack",
+        "end_turn",
+        "move",
+        "wait"
+      ],
+      "tests": {
+        "attack": {
+          "action": {
+            "target": {
+              "x": 5,
+              "y": 5
+            },
+            "team_id": 0,
+            "troop_id": 6,
+            "type": "attack"
+          },
+          "base_restored": true,
+          "base_state_hash": "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+          "deterministic": true,
+          "elapsed_ms": 257.9107369999747,
+          "nondeterminism_pattern": null,
+          "outcomes": [
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 0,
+              "semantic_hash": "dd76843294115e947be86baef82a07f57075be2702e47ac81e79236476d838c7",
+              "state_hash": "f70f4eaf11194e04075cc6b82df04c30d4bd36707c7781bf093aa2dee9f6d31a",
+              "terminated": false,
+              "truncated": false
+            },
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 1,
+              "semantic_hash": "dd76843294115e947be86baef82a07f57075be2702e47ac81e79236476d838c7",
+              "state_hash": "f70f4eaf11194e04075cc6b82df04c30d4bd36707c7781bf093aa2dee9f6d31a",
+              "terminated": false,
+              "truncated": false
+            }
+          ],
+          "repeats": 2,
+          "restored_hashes": [
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc"
+          ],
+          "runtime_diagnostics": [
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "f70f4eaf11194e04075cc6b82df04c30d4bd36707c7781bf093aa2dee9f6d31a"
+            },
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "f70f4eaf11194e04075cc6b82df04c30d4bd36707c7781bf093aa2dee9f6d31a"
+            }
+          ],
+          "semantic_deterministic": true,
+          "snapshot_id": "sim-45611893c92d33a5-7ec0240e",
+          "state_differences": [],
+          "successor_hashes": [
+            "f70f4eaf11194e04075cc6b82df04c30d4bd36707c7781bf093aa2dee9f6d31a",
+            "f70f4eaf11194e04075cc6b82df04c30d4bd36707c7781bf093aa2dee9f6d31a"
+          ]
+        },
+        "end_turn": {
+          "action": {
+            "team_id": 0,
+            "troop_id": 6,
+            "type": "end_turn"
+          },
+          "base_restored": true,
+          "base_state_hash": "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+          "deterministic": true,
+          "elapsed_ms": 233.8188450000871,
+          "nondeterminism_pattern": null,
+          "outcomes": [
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 0,
+              "semantic_hash": "ce63003c412bb9859d553cf74713c131561ddcbb894e9b9fa292caabeddf82df",
+              "state_hash": "5f90b87ff071bd16d921255f0c05f4d6073092d522c1f157338075f6a4b323e7",
+              "terminated": false,
+              "truncated": false
+            },
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 1,
+              "semantic_hash": "ce63003c412bb9859d553cf74713c131561ddcbb894e9b9fa292caabeddf82df",
+              "state_hash": "5f90b87ff071bd16d921255f0c05f4d6073092d522c1f157338075f6a4b323e7",
+              "terminated": false,
+              "truncated": false
+            }
+          ],
+          "repeats": 2,
+          "restored_hashes": [
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc"
+          ],
+          "runtime_diagnostics": [
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "5f90b87ff071bd16d921255f0c05f4d6073092d522c1f157338075f6a4b323e7"
+            },
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "5f90b87ff071bd16d921255f0c05f4d6073092d522c1f157338075f6a4b323e7"
+            }
+          ],
+          "semantic_deterministic": true,
+          "snapshot_id": "sim-45611893c92d33a5-0bd67f97",
+          "state_differences": [],
+          "successor_hashes": [
+            "5f90b87ff071bd16d921255f0c05f4d6073092d522c1f157338075f6a4b323e7",
+            "5f90b87ff071bd16d921255f0c05f4d6073092d522c1f157338075f6a4b323e7"
+          ]
+        },
+        "move": {
+          "action": {
+            "team_id": 0,
+            "to": {
+              "x": 0,
+              "y": 5
+            },
+            "troop_id": 6,
+            "type": "move"
+          },
+          "base_restored": true,
+          "base_state_hash": "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+          "deterministic": true,
+          "elapsed_ms": 295.86545500001193,
+          "nondeterminism_pattern": null,
+          "outcomes": [
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 0,
+              "semantic_hash": "a65cdcb9bbcdeb975674f0441489884f3cf322072c0b07c09652d7476b91fcb9",
+              "state_hash": "fe4e286b7b8d7e7272919c79a009fd27625f285ab844a241d2e755d7f6f28b51",
+              "terminated": false,
+              "truncated": false
+            },
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 1,
+              "semantic_hash": "a65cdcb9bbcdeb975674f0441489884f3cf322072c0b07c09652d7476b91fcb9",
+              "state_hash": "fe4e286b7b8d7e7272919c79a009fd27625f285ab844a241d2e755d7f6f28b51",
+              "terminated": false,
+              "truncated": false
+            }
+          ],
+          "repeats": 2,
+          "restored_hashes": [
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc"
+          ],
+          "runtime_diagnostics": [
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "fe4e286b7b8d7e7272919c79a009fd27625f285ab844a241d2e755d7f6f28b51"
+            },
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "fe4e286b7b8d7e7272919c79a009fd27625f285ab844a241d2e755d7f6f28b51"
+            }
+          ],
+          "semantic_deterministic": true,
+          "snapshot_id": "sim-45611893c92d33a5-97b3e4e4",
+          "state_differences": [],
+          "successor_hashes": [
+            "fe4e286b7b8d7e7272919c79a009fd27625f285ab844a241d2e755d7f6f28b51",
+            "fe4e286b7b8d7e7272919c79a009fd27625f285ab844a241d2e755d7f6f28b51"
+          ]
+        },
+        "wait": {
+          "action": {
+            "team_id": 0,
+            "troop_id": 6,
+            "type": "wait"
+          },
+          "base_restored": true,
+          "base_state_hash": "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+          "deterministic": true,
+          "elapsed_ms": 234.4285519998266,
+          "nondeterminism_pattern": null,
+          "outcomes": [
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 0,
+              "semantic_hash": "016158158c4ccc60bbbf3ae8098d341a6362ddc8c4e7e00183a9ecfe90dc1296",
+              "state_hash": "2ccfa6ec78fccc25844e3fbe66e49dc18a8ab85eb6bcecd2fb3500b7ea8ecc99",
+              "terminated": false,
+              "truncated": false
+            },
+            {
+              "accepted": true,
+              "reward": 0.0,
+              "run": 1,
+              "semantic_hash": "016158158c4ccc60bbbf3ae8098d341a6362ddc8c4e7e00183a9ecfe90dc1296",
+              "state_hash": "2ccfa6ec78fccc25844e3fbe66e49dc18a8ab85eb6bcecd2fb3500b7ea8ecc99",
+              "terminated": false,
+              "truncated": false
+            }
+          ],
+          "repeats": 2,
+          "restored_hashes": [
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc",
+            "45611893c92d33a552064796ccebdd9831c686fa4e9708cb5eaf198ebc2877cc"
+          ],
+          "runtime_diagnostics": [
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "2ccfa6ec78fccc25844e3fbe66e49dc18a8ab85eb6bcecd2fb3500b7ea8ecc99"
+            },
+            {
+              "bacteria_change_set_dirty": false,
+              "bacteria_modifier_sets": 4,
+              "successor_state_hash": "2ccfa6ec78fccc25844e3fbe66e49dc18a8ab85eb6bcecd2fb3500b7ea8ecc99"
+            }
+          ],
+          "semantic_deterministic": true,
+          "snapshot_id": "sim-45611893c92d33a5-95848f94",
+          "state_differences": [],
+          "successor_hashes": [
+            "2ccfa6ec78fccc25844e3fbe66e49dc18a8ab85eb6bcecd2fb3500b7ea8ecc99",
+            "2ccfa6ec78fccc25844e3fbe66e49dc18a8ab85eb6bcecd2fb3500b7ea8ecc99"
+          ]
+        }
+      },
+      "verified": true
+    },
+    "lifecycle": {
+      "completed_cycles": 1,
+      "failures": [],
+      "requested_cycles": 1,
+      "source_hash_consistent": true,
+      "verified": true
+    },
+    "parallel": {
+      "capacity": 1,
+      "creation_errors": [],
+      "initial_state_hashes": [
+        "096ad99f82d060ebed6ecc60f32778d9b16a2d7aedf42c2114ef41ce84f97bbb"
+      ],
+      "isolation_verified": true,
+      "live_unchanged": true,
+      "requested": 1,
+      "requested_capacity_met": true,
+      "verified": true
+    },
+    "quiescence": {
+      "checks": 2,
+      "context_frozen": true,
+      "drift_diagnostics": {
+        "current_state_hash": "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+        "drifted": false,
+        "immediate_state_hash": "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+        "last_step_utc": "2026-08-22T09:10:14.2887255Z",
+        "observation_materialization": {
+          "passes": 2,
+          "state_changed": true,
+          "state_hashes": [
+            "23ec65528aec8a3f139fff54d28861954f48195dbd7ca76b3de6a2c3ecc8bde5",
+            "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+            "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61"
+          ]
+        },
+        "runtime": {
+          "bacteria_change_set_dirty": false,
+          "bacteria_modifier_sets": 4,
+          "context_detached_from_parent": true,
+          "context_removed_from_late_tickable_manager": true,
+          "context_removed_from_tickable_manager": true,
+          "context_type": "Lavapotion.Networking.Containment.Context",
+          "last_suppressed_client_dispatch_messages": 8,
+          "local_late_tickables": [
+            "SongsOfConquest.Regions.BattleRegionUpdater",
+            "SongsOfConquest.Server.ServerSystem.ReactiveSystemManager"
+          ],
+          "local_tickables": [
+            "SongsOfConquest.Common.Ai.Battle.BattleAi",
+            "SongsOfConquest.Server.ServerSystem.ReactiveSystemManager"
+          ],
+          "server_response_subscribers": [
+            {
+              "method": "HandleResponseDelegate",
+              "target_hash": -179897244,
+              "target_type": "SongsOfConquest.Server.Gamestate.Facade.ServerCommandsFacade"
+            },
+            {
+              "method": "HandleResponseExecuted",
+              "target_hash": 1122807508,
+              "target_type": "SongsOfConquest.Server.ServerSystem.ReactiveSystemManager"
+            },
+            {
+              "method": "HandleResponseDelegate",
+              "target_hash": -1347007544,
+              "target_type": "SongsOfConquest.Server.Lobby.ServerCommandsLobbyFacade"
+            },
+            {
+              "method": "HandleResponseExecuted",
+              "target_hash": 111182600,
+              "target_type": "SongsOfConquest.Server.Lobby.SyncLobbyStateSystem"
+            },
+            {
+              "method": "HandleResponseExecuted",
+              "target_hash": 603223144,
+              "target_type": "SongsOfConquest.Server.Lobby.ServerLobbyConsentManagementSystem"
+            },
+            {
+              "method": "HandleResponseExecuted",
+              "target_hash": -693916834,
+              "target_type": "SongsOfConquest.Server.Lobby.ServerLobbySettingsSystem"
+            },
+            {
+              "method": "HandleResponseDelegate",
+              "target_hash": -1220537176,
+              "target_type": "SongsOfConquest.Common.BattleOnly.ServerCommandsBattleOnlyLobbyFacade"
+            },
+            {
+              "method": "HandleResponseExecuted",
+              "target_hash": -1746144832,
+              "target_type": "SongsOfConquest.Common.BattleOnly.SyncBattleOnlyLobbyStateSystem"
+            },
+            {
+              "method": "HandleResponseDelegate",
+              "target_hash": -1897031156,
+              "target_type": "SongsOfConquest.Server.Battle.Facade.ServerBattleCommandsFacade"
+            },
+            {
+              "method": "HandleResponseExecuted",
+              "target_hash": -579205572,
+              "target_type": "SongsOfConquest.Server.ServerSystem.ReactiveSystemManager"
+            },
+            {
+              "method": "HandleResponseExecutedCallback",
+              "target_hash": 517570788,
+              "target_type": "SongsOfConquest.Server.Statistics.BattleStatisticsManager"
+            },
+            {
+              "method": "HandleResponseDelegate",
+              "target_hash": -316356084,
+              "target_type": "SongsOfConquest.Server.Battle.Facade.ServerBattleCommandsFacade"
+            },
+            {
+              "method": "HandleResponseExecuted",
+              "target_hash": 1643672672,
+              "target_type": "SongsOfConquest.Server.ServerSystem.ReactiveSystemManager"
+            },
+            {
+              "method": "HandleResponseExecutedCallback",
+              "target_hash": 238076456,
+              "target_type": "SongsOfConquest.Server.Statistics.BattleStatisticsManager"
+            }
+          ],
+          "suppressed_client_dispatch_messages": 8
+        },
+        "schema": "soc-sim-drift-diagnostics/0.4.5.8",
+        "semantic_drifted": false,
+        "state_difference_count_returned": 0,
+        "state_differences": [],
+        "step_immediate_hash_consistent": true,
+        "step_observation_state_hash": "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+        "step_reported_hash_consistent": true,
+        "step_reported_state_hash": "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61"
+      },
+      "hashes": [
+        "1a43aeeb9b4712c6e8634e0b223853f85125e60dfff0733c8fd5815655c7e202",
+        "1a43aeeb9b4712c6e8634e0b223853f85125e60dfff0733c8fd5815655c7e202"
+      ],
+      "interval_seconds": 0.05,
+      "last_suppressed_client_dispatch_messages": 8,
+      "live_unchanged": true,
+      "observation_materialization": {
+        "passes": 2,
+        "state_changed": true,
+        "state_hashes": [
+          "23ec65528aec8a3f139fff54d28861954f48195dbd7ca76b3de6a2c3ecc8bde5",
+          "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+          "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61"
+        ]
+      },
+      "post_action": {
+        "target": {
+          "x": 5,
+          "y": 5
+        },
+        "team_id": 0,
+        "troop_id": 6,
+        "type": "attack"
+      },
+      "post_action_accepted": true,
+      "post_action_checked": true,
+      "post_action_hashes": [
+        "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+        "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+        "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61"
+      ],
+      "post_action_issue": null,
+      "post_action_semantic_hashes": [
+        "cbda25fccfeb60b6ef8c73c3f3d3ffb11b41b3f8cb4dfee291149f883a0a120e",
+        "cbda25fccfeb60b6ef8c73c3f3d3ffb11b41b3f8cb4dfee291149f883a0a120e"
+      ],
+      "stable_after_action": true,
+      "stable_without_commands": true,
+      "step_immediate_hash_consistent": true,
+      "step_immediate_state_hash": "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+      "step_observation_state_hash": "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+      "step_reported_hash_consistent": true,
+      "step_reported_state_hash": "2d0c2f607bef77d92577eaec4ff32521720daf23128e05828ae2b6d461302a61",
+      "suppressed_client_dispatch_messages": 8,
+      "verified": true
+    },
+    "trajectory": {
+      "base_restored": true,
+      "deterministic": true,
+      "ended_terminal": false,
+      "generated_steps": 8,
+      "generation_issue": null,
+      "inter_step_drift": null,
+      "live_unchanged": true,
+      "minimum_steps_required": 3,
+      "query_sequence_probes": [
+        {
+          "error": null,
+          "initial_highest_child_id": 770,
+          "initial_semantic_hash": "915d439f6a5c8ee1a773cb31fbb2046ab99c0ad987494348327b5fa126b0fc10",
+          "mode": "direct",
+          "steps": [
+            {
+              "accepted": true,
+              "action_type": "attack",
+              "highest_child_id": 770,
+              "semantic_hash": "957641e80af21eaf52d21038222a459a9fa6e14c2e71cafc0940ed43e9d56d5a",
+              "spell": null,
+              "step_index": 0
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 770,
+              "semantic_hash": "02acbb64f3b964e13540a857dd14cc90d84ee2225bf4da3adb347e156e08a9fa",
+              "spell": null,
+              "step_index": 1
+            },
+            {
+              "accepted": true,
+              "action_type": "wait",
+              "highest_child_id": 770,
+              "semantic_hash": "8a04dd91421a17173223597e860e9c015675f917a7227bb209b100dc5cc45155",
+              "spell": null,
+              "step_index": 2
+            },
+            {
+              "accepted": true,
+              "action_type": "cast_spell",
+              "highest_child_id": 773,
+              "semantic_hash": "f4bed6bb3e37eb4031ea6243cf80a43260a74a5c2b0161bc9e729c3e3b5d44dc",
+              "spell": "Advance",
+              "step_index": 3
+            },
+            {
+              "accepted": true,
+              "action_type": "wait",
+              "highest_child_id": 773,
+              "semantic_hash": "b7a80f4d407509882b0c548818ff1a36308a88d6569d8f3a6b2a8a205a6ca462",
+              "spell": null,
+              "step_index": 4
+            },
+            {
+              "accepted": true,
+              "action_type": "end_turn",
+              "highest_child_id": 773,
+              "semantic_hash": "5a0d92e491ee95a4a261ca35f00c28299744b0f80dc3f9e64864b37cbcba22bf",
+              "spell": null,
+              "step_index": 5
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 773,
+              "semantic_hash": "8b3a57f418f8696f35705648e2edd940089d714f57dd8276964584fbd75c003f",
+              "spell": null,
+              "step_index": 6
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 773,
+              "semantic_hash": "f147d0be9d54c2bc5f1960c9785e66c2212fe136b4043d798c9ed4f065c842dd",
+              "spell": null,
+              "step_index": 7
+            }
+          ]
+        },
+        {
+          "error": null,
+          "initial_highest_child_id": 770,
+          "initial_semantic_hash": "915d439f6a5c8ee1a773cb31fbb2046ab99c0ad987494348327b5fa126b0fc10",
+          "mode": "action_set",
+          "steps": [
+            {
+              "accepted": true,
+              "action_type": "attack",
+              "highest_child_id": 770,
+              "semantic_hash": "b24f770a8313f8f56d027f6fef733663dfbfd1b5cce751b8eb24e79c5aea8ca7",
+              "spell": null,
+              "step_index": 0
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 770,
+              "semantic_hash": "4c69d4fab514d2cb5084dcf96e7e80022186193a67b1cee65fef637ac1bb61f9",
+              "spell": null,
+              "step_index": 1
+            },
+            {
+              "accepted": true,
+              "action_type": "wait",
+              "highest_child_id": 770,
+              "semantic_hash": "a04488fd2199d24715b5079051e04708f0d180259fe83e2013c2e11a5d65eba9",
+              "spell": null,
+              "step_index": 2
+            },
+            {
+              "accepted": true,
+              "action_type": "cast_spell",
+              "highest_child_id": 773,
+              "semantic_hash": "5d7a9be63a9a8f88c0f2621ec218db5520fb8b1ed9b6d6a7e26c45b556e34122",
+              "spell": "Advance",
+              "step_index": 3
+            },
+            {
+              "accepted": true,
+              "action_type": "wait",
+              "highest_child_id": 773,
+              "semantic_hash": "3bb88e0cccb9770bae638344531ade224aa7d5ec0ad71a9595f005cfb6d1739e",
+              "spell": null,
+              "step_index": 4
+            },
+            {
+              "accepted": true,
+              "action_type": "end_turn",
+              "highest_child_id": 773,
+              "semantic_hash": "a159221cbe2a42d5eced0847696c9e21f8ee54f819c7ef155ae31f1e613737fb",
+              "spell": null,
+              "step_index": 5
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 773,
+              "semantic_hash": "fc85d6e7a835f8675032c2d7561d8548f013460613aee36916c5b750a8e857b9",
+              "spell": null,
+              "step_index": 6
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 773,
+              "semantic_hash": "566c333bd388d163fc2175936fc188e24f8da209677706822d04f0a5f829d3f1",
+              "spell": null,
+              "step_index": 7
+            }
+          ]
+        },
+        {
+          "error": null,
+          "initial_highest_child_id": 770,
+          "initial_semantic_hash": "915d439f6a5c8ee1a773cb31fbb2046ab99c0ad987494348327b5fa126b0fc10",
+          "mode": "generation_queries",
+          "steps": [
+            {
+              "accepted": true,
+              "action_type": "attack",
+              "highest_child_id": 770,
+              "semantic_hash": "cbda25fccfeb60b6ef8c73c3f3d3ffb11b41b3f8cb4dfee291149f883a0a120e",
+              "spell": null,
+              "step_index": 0
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 770,
+              "semantic_hash": "558af788b7228e2400c73375228f4b7f33ea692e7168f6142c52cef78ba80203",
+              "spell": null,
+              "step_index": 1
+            },
+            {
+              "accepted": true,
+              "action_type": "wait",
+              "highest_child_id": 770,
+              "semantic_hash": "c19b74916e8cd9583caa869648ab3bf376a5939fe99bebc69381327da5d65936",
+              "spell": null,
+              "step_index": 2
+            },
+            {
+              "accepted": true,
+              "action_type": "cast_spell",
+              "highest_child_id": 773,
+              "semantic_hash": "869a83d6b679f51b0f3fddb6995f67444ea396abe5d701f60df4230477ece485",
+              "spell": "Advance",
+              "step_index": 3
+            },
+            {
+              "accepted": true,
+              "action_type": "wait",
+              "highest_child_id": 773,
+              "semantic_hash": "c109f54197354463bac11dcddda311ac557a7732450644cc00ed5394c39a43a4",
+              "spell": null,
+              "step_index": 4
+            },
+            {
+              "accepted": true,
+              "action_type": "end_turn",
+              "highest_child_id": 773,
+              "semantic_hash": "5600750ef2f24237b1cfc6695bf45d1eb5dbc825f7e06cd72178df36c0ea74fa",
+              "spell": null,
+              "step_index": 5
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 773,
+              "semantic_hash": "32e34caca1a7876a4dacef14d8a4c1182a963a60582a1d88b48d410357ea3a7c",
+              "spell": null,
+              "step_index": 6
+            },
+            {
+              "accepted": true,
+              "action_type": "move",
+              "highest_child_id": 773,
+              "semantic_hash": "3d8164c8202ee4ae526ec46516e9eb1e9edbc796134db8257f99288fe066d960",
+              "spell": null,
+              "step_index": 7
+            }
+          ]
+        }
+      ],
+      "replay_runs": [
+        {
+          "failure": null,
+          "hashes": [
+            "ad3f757bc5339b3a954ac8a651314a2c47a68d1499f192f23927c687e34707cb",
+            "b6cc2e84647443a72ec7196e155ac31592e668beb19268850eeedcfea8a2da36",
+            "7954c7c1e522567d6324fda8a33d0c4660ee1a0b1e6750e649586bab95cd328a",
+            "f6c15b38a9a73e28c2836d82b57b7a0e85db77cdecb957f75d07bfb7bc0d1f96",
+            "66001464ec7b024e1ee8371822011f5bbd09a76508468856007d0b54068ab6be",
+            "c109eafaaf264a9953845f184af75ca204f3d1b6aee8c540afe50b43670dc1f5",
+            "c4c29fc0163be82d31a0ef8c1b8929e01cb171774411c89d1a2be6e2ea5af1c6",
+            "3f89c775951d25c086155ee69eb157eedf94249cfecee22b4e63356b83cc532c"
+          ],
+          "mismatch_diagnostics": [],
+          "run": 0,
+          "semantic_hashes": [
+            "6cc4b7a8d4dc05e6360af6ed9a826bc77db89d8f7f7da163f20afc878dfd5809",
+            "f33f87ef9543df1f27fd702c7714abbb713a84ce9b46876e004b6c71df44a78f",
+            "a88e2810236da61d9f3de7fa03f33173dea6f7377a0c49687cf390d9c183a07e",
+            "4587debd74f4d7fe27db8edc7a2afd88ebf94e85b5a9f32b1ec1d6c2fea7040c",
+            "e1b43bf474c695ba7455b3cfa3ceda480f88c08f312efc94afd09d428203c581",
+            "81a9a643dbf05daa9c13360f8010095304945c60d7bf3ce4119fa23b963c2766",
+            "e30a5c85088d1bf3901332d1ce756ac56514eb862160e71d2539e49e339b3a44",
+            "2cc25ddeb51b6918c46759d4deccd66343c8af9e923c5d7f78bcdf3263146e2d"
+          ]
+        },
+        {
+          "failure": null,
+          "hashes": [
+            "ad3f757bc5339b3a954ac8a651314a2c47a68d1499f192f23927c687e34707cb",
+            "b6cc2e84647443a72ec7196e155ac31592e668beb19268850eeedcfea8a2da36",
+            "7954c7c1e522567d6324fda8a33d0c4660ee1a0b1e6750e649586bab95cd328a",
+            "f6c15b38a9a73e28c2836d82b57b7a0e85db77cdecb957f75d07bfb7bc0d1f96",
+            "66001464ec7b024e1ee8371822011f5bbd09a76508468856007d0b54068ab6be",
+            "c109eafaaf264a9953845f184af75ca204f3d1b6aee8c540afe50b43670dc1f5",
+            "c4c29fc0163be82d31a0ef8c1b8929e01cb171774411c89d1a2be6e2ea5af1c6",
+            "3f89c775951d25c086155ee69eb157eedf94249cfecee22b4e63356b83cc532c"
+          ],
+          "mismatch_diagnostics": [],
+          "run": 1,
+          "semantic_hashes": [
+            "6cc4b7a8d4dc05e6360af6ed9a826bc77db89d8f7f7da163f20afc878dfd5809",
+            "f33f87ef9543df1f27fd702c7714abbb713a84ce9b46876e004b6c71df44a78f",
+            "a88e2810236da61d9f3de7fa03f33173dea6f7377a0c49687cf390d9c183a07e",
+            "4587debd74f4d7fe27db8edc7a2afd88ebf94e85b5a9f32b1ec1d6c2fea7040c",
+            "e1b43bf474c695ba7455b3cfa3ceda480f88c08f312efc94afd09d428203c581",
+            "81a9a643dbf05daa9c13360f8010095304945c60d7bf3ce4119fa23b963c2766",
+            "e30a5c85088d1bf3901332d1ce756ac56514eb862160e71d2539e49e339b3a44",
+            "2cc25ddeb51b6918c46759d4deccd66343c8af9e923c5d7f78bcdf3263146e2d"
+          ]
+        }
+      ],
+      "restore_probe": [
+        {
+          "highest_child_id": 770,
+          "restore_index": 0,
+          "semantic_differences_from_first": [],
+          "semantic_hash": "915d439f6a5c8ee1a773cb31fbb2046ab99c0ad987494348327b5fa126b0fc10",
+          "state_hash": "c197c48d85b740935aa5c6dd5e7f2e8bcaf6a23a4e0fb001746494708656ba25"
+        },
+        {
+          "highest_child_id": 770,
+          "restore_index": 1,
+          "semantic_differences_from_first": [],
+          "semantic_hash": "915d439f6a5c8ee1a773cb31fbb2046ab99c0ad987494348327b5fa126b0fc10",
+          "state_hash": "c197c48d85b740935aa5c6dd5e7f2e8bcaf6a23a4e0fb001746494708656ba25"
+        },
+        {
+          "highest_child_id": 770,
+          "restore_index": 2,
+          "semantic_differences_from_first": [],
+          "semantic_hash": "915d439f6a5c8ee1a773cb31fbb2046ab99c0ad987494348327b5fa126b0fc10",
+          "state_hash": "c197c48d85b740935aa5c6dd5e7f2e8bcaf6a23a4e0fb001746494708656ba25"
+        },
+        {
+          "highest_child_id": 770,
+          "restore_index": 3,
+          "semantic_differences_from_first": [],
+          "semantic_hash": "915d439f6a5c8ee1a773cb31fbb2046ab99c0ad987494348327b5fa126b0fc10",
+          "state_hash": "c197c48d85b740935aa5c6dd5e7f2e8bcaf6a23a4e0fb001746494708656ba25"
+        }
+      ],
+      "trajectory": [
+        {
+          "action": {
+            "target": {
+              "x": 5,
+              "y": 5
+            },
+            "team_id": 0,
+            "troop_id": 6,
+            "type": "attack"
+          },
+          "actor": {
+            "team_id": 0,
+            "troop_id": 6
+          },
+          "after_hash": "ad3f757bc5339b3a954ac8a651314a2c47a68d1499f192f23927c687e34707cb",
+          "before_hash": "c197c48d85b740935aa5c6dd5e7f2e8bcaf6a23a4e0fb001746494708656ba25",
+          "index": 0,
+          "reward": 0.0,
+          "semantic_hash": "6cc4b7a8d4dc05e6360af6ed9a826bc77db89d8f7f7da163f20afc878dfd5809",
+          "terminated": false,
+          "truncated": false
+        },
+        {
+          "action": {
+            "team_id": 0,
+            "to": {
+              "x": 0,
+              "y": 0
+            },
+            "troop_id": 4,
+            "type": "move"
+          },
+          "actor": {
+            "team_id": 0,
+            "troop_id": 4
+          },
+          "after_hash": "b6cc2e84647443a72ec7196e155ac31592e668beb19268850eeedcfea8a2da36",
+          "before_hash": "ad3f757bc5339b3a954ac8a651314a2c47a68d1499f192f23927c687e34707cb",
+          "index": 1,
+          "reward": 0.0,
+          "semantic_hash": "f33f87ef9543df1f27fd702c7714abbb713a84ce9b46876e004b6c71df44a78f",
+          "terminated": false,
+          "truncated": false
+        },
+        {
+          "action": {
+            "team_id": 8,
+            "troop_id": 10,
+            "type": "wait"
+          },
+          "actor": {
+            "team_id": 8,
+            "troop_id": 10
+          },
+          "after_hash": "7954c7c1e522567d6324fda8a33d0c4660ee1a0b1e6750e649586bab95cd328a",
+          "before_hash": "b6cc2e84647443a72ec7196e155ac31592e668beb19268850eeedcfea8a2da36",
+          "index": 2,
+          "reward": 0.0,
+          "semantic_hash": "a88e2810236da61d9f3de7fa03f33173dea6f7377a0c49687cf390d9c183a07e",
+          "terminated": false,
+          "truncated": false
+        },
+        {
+          "action": {
+            "spell": "Advance",
+            "spell_id": 24,
+            "targets": [
+              {
+                "x": 0,
+                "y": 0
+              }
+            ],
+            "team_id": 0,
+            "type": "cast_spell"
+          },
+          "actor": {
+            "team_id": 0,
+            "troop_id": 6
+          },
+          "after_hash": "f6c15b38a9a73e28c2836d82b57b7a0e85db77cdecb957f75d07bfb7bc0d1f96",
+          "before_hash": "7954c7c1e522567d6324fda8a33d0c4660ee1a0b1e6750e649586bab95cd328a",
+          "index": 3,
+          "reward": 0.0,
+          "semantic_hash": "4587debd74f4d7fe27db8edc7a2afd88ebf94e85b5a9f32b1ec1d6c2fea7040c",
+          "terminated": false,
+          "truncated": false
+        },
+        {
+          "action": {
+            "team_id": 0,
+            "troop_id": 4,
+            "type": "wait"
+          },
+          "actor": {
+            "team_id": 0,
+            "troop_id": 4
+          },
+          "after_hash": "66001464ec7b024e1ee8371822011f5bbd09a76508468856007d0b54068ab6be",
+          "before_hash": "f6c15b38a9a73e28c2836d82b57b7a0e85db77cdecb957f75d07bfb7bc0d1f96",
+          "index": 4,
+          "reward": 0.0,
+          "semantic_hash": "e1b43bf474c695ba7455b3cfa3ceda480f88c08f312efc94afd09d428203c581",
+          "terminated": false,
+          "truncated": false
+        },
+        {
+          "action": {
+            "team_id": 0,
+            "troop_id": 6,
+            "type": "end_turn"
+          },
+          "actor": {
+            "team_id": 0,
+            "troop_id": 6
+          },
+          "after_hash": "c109eafaaf264a9953845f184af75ca204f3d1b6aee8c540afe50b43670dc1f5",
+          "before_hash": "66001464ec7b024e1ee8371822011f5bbd09a76508468856007d0b54068ab6be",
+          "index": 5,
+          "reward": 0.0,
+          "semantic_hash": "81a9a643dbf05daa9c13360f8010095304945c60d7bf3ce4119fa23b963c2766",
+          "terminated": false,
+          "truncated": false
+        },
+        {
+          "action": {
+            "team_id": 0,
+            "to": {
+              "x": 0,
+              "y": 1
+            },
+            "troop_id": 4,
+            "type": "move"
+          },
+          "actor": {
+            "team_id": 0,
+            "troop_id": 4
+          },
+          "after_hash": "c4c29fc0163be82d31a0ef8c1b8929e01cb171774411c89d1a2be6e2ea5af1c6",
+          "before_hash": "c109eafaaf264a9953845f184af75ca204f3d1b6aee8c540afe50b43670dc1f5",
+          "index": 6,
+          "reward": 0.0,
+          "semantic_hash": "e30a5c85088d1bf3901332d1ce756ac56514eb862160e71d2539e49e339b3a44",
+          "terminated": false,
+          "truncated": false
+        },
+        {
+          "action": {
+            "team_id": 0,
+            "to": {
+              "x": 0,
+              "y": 0
+            },
+            "troop_id": 4,
+            "type": "move"
+          },
+          "actor": {
+            "team_id": 0,
+            "troop_id": 4
+          },
+          "after_hash": "3f89c775951d25c086155ee69eb157eedf94249cfecee22b4e63356b83cc532c",
+          "before_hash": "c4c29fc0163be82d31a0ef8c1b8929e01cb171774411c89d1a2be6e2ea5af1c6",
+          "index": 7,
+          "reward": 0.0,
+          "semantic_hash": "2cc25ddeb51b6918c46759d4deccd66343c8af9e923c5d7f78bcdf3263146e2d",
+          "terminated": false,
+          "truncated": false
+        }
+      ],
+      "verified": true
+    },
+    "tree": {
+      "deterministic": true,
+      "first": {
+        "action_types": [
+          "attack"
+        ],
+        "completed": true,
+        "edges": 1,
+        "elapsed_ms": 2324.208346999967,
+        "failures": [],
+        "leaves": 1,
+        "max_depth": 0,
+        "nodes": 2,
+        "signature": [
+          {
+            "action": "{\"target\":{\"x\":5,\"y\":5},\"team_id\":0,\"troop_id\":6,\"type\":\"attack\"}",
+            "path": [
+              0
+            ],
+            "state_hash": "a0525fb8330b9cbdc2463b2e5d36b9ebada8f1d313910d88181a202c12b8cca6"
+          }
+        ]
+      },
+      "live_unchanged": true,
+      "root_restored": true,
+      "second": {
+        "action_types": [
+          "attack"
+        ],
+        "completed": true,
+        "edges": 1,
+        "elapsed_ms": 2317.0593089998874,
+        "failures": [],
+        "leaves": 1,
+        "max_depth": 0,
+        "nodes": 2,
+        "signature": [
+          {
+            "action": "{\"target\":{\"x\":5,\"y\":5},\"team_id\":0,\"troop_id\":6,\"type\":\"attack\"}",
+            "path": [
+              0
+            ],
+            "state_hash": "a0525fb8330b9cbdc2463b2e5d36b9ebada8f1d313910d88181a202c12b8cca6"
+          }
+        ]
+      },
+      "verified": true
+    }
+  },
+  "resource_leaks": {
+    "baseline_snapshot_count": 0,
+    "final_simulation_count": 0,
+    "final_snapshot_count": 0,
+    "verified": true
+  },
+  "schema": "soc-sim-qualification/0.4.5",
+  "search_ready": true,
+  "search_ready_scope": "current_game_build_and_position",
+  "verified": true
+}

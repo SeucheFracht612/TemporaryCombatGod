@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import threading
+
+import pytest
 
 from soc_rl.actions import ACTION_SCHEMA, validate_action, validate_action_set, validate_spell_choice
 from soc_rl.client import BridgeClient
@@ -39,6 +42,9 @@ def test_protocol_and_environment_round_trip():
             assert reset.observation["turn"]["turn_index"] == 0
             assert len(reset.observation["troops"]) == 2
             assert len(reset.observation["board"]["cells"]) == 3
+            assert reset.observation["result"]["terminal"] is False
+            assert reset.observation["result"]["winner_team_id"] is None
+            assert reset.observation["result"]["casualties"]["complete"] is True
             action_set = env.action_set()
             assert {a["type"] for a in action_set.actions} == {"attack", "end_turn", "use_troop_ability"}
             assert action_set.complete is True
@@ -82,6 +88,105 @@ def test_policy_view_excludes_control_and_hidden_debug_data():
         server.shutdown()
         server.server_close()
 
+
+
+def test_map_semantics_expose_terrain_layers_and_visible_entity_geometry():
+    observation = FakeBattle().observe()
+    validate_observation(observation)
+
+    assert observation["board"]["map_type"] == "Battle"
+    middle = observation["board"]["cells"][1]
+    assert middle["terrain"] == {
+        "theme_id": 0,
+        "type_id": 3,
+        "custom_type_id": 0,
+        "decoration_id": 0,
+        "effect_id": 0,
+        "water_id": 0,
+        "standalone_decoration_id": 0,
+        "road_id": 0,
+        "bridge_id": 0,
+    }
+    assert middle["walkable_static"] is True
+    assert middle["map_entity_ids"] == [100]
+    assert middle["blocking_map_entity_ids"] == [100]
+
+    barrier = observation["map_entities"][0]
+    assert barrier["category"] == "obstacle"
+    assert barrier["blocking"] == {"mode": "all", "points": [{"x": 1, "y": 0}]}
+    assert barrier["health"] == {"current": 3, "max": 3, "lost": 0}
+    assert observation["completeness"]["terrain"] == "layers_and_static_walkability"
+    assert observation["completeness"]["map_entities"] == "visible_geometry_identity_health"
+    assert "map_entities" not in observation["completeness"]["missing"]
+
+
+def test_map_semantics_reject_hidden_entities_and_footprint_mismatches():
+    hidden = FakeBattle().observe()
+    hidden["map_entities"][0]["category"] = "ai"
+    with pytest.raises(ValueError, match="non-policy category"):
+        validate_observation(hidden)
+
+    mismatched = FakeBattle().observe()
+    mismatched["board"]["cells"][1]["blocking_map_entity_ids"] = []
+    with pytest.raises(ValueError, match="blocking_map_entity_ids disagree"):
+        validate_observation(mismatched)
+
+    bad_terrain = FakeBattle().observe()
+    del bad_terrain["board"]["cells"][0]["terrain"]["water_id"]
+    with pytest.raises(ValueError, match="missing layer ids"):
+        validate_observation(bad_terrain)
+
+
+def test_result_contract_reports_terminal_winner_and_casualties():
+    battle = FakeBattle()
+    active = battle.observe()
+    validate_observation(active)
+    assert active["result"]["terminal"] is False
+    assert [entry["outcome"] for entry in active["result"]["outcomes"]] == [
+        "inconclusive",
+        "inconclusive",
+    ]
+
+    battle.b_hp = 0
+    won = battle.observe()
+    validate_observation(won)
+    assert won["result"]["terminal"] is True
+    assert won["result"]["winner_team_id"] == 0
+    assert won["result"]["loser_team_id"] == 1
+    assert won["result"]["draw"] is False
+    assert [entry["outcome"] for entry in won["result"]["outcomes"]] == [
+        "victory",
+        "defeat",
+    ]
+    defender_casualties = next(
+        entry for entry in won["result"]["casualties"]["teams"] if entry["team_id"] == 1
+    )
+    assert defender_casualties["units_before_fight"] == 1
+    assert defender_casualties["units_remaining_tracked"] == 0
+    assert defender_casualties["units_lost"] == 1
+
+    battle.a_hp = 0
+    drawn = battle.observe()
+    validate_observation(drawn)
+    assert drawn["result"]["draw"] is True
+    assert drawn["result"]["winner_team_id"] is None
+    assert drawn["result"]["loser_team_id"] is None
+
+
+def test_result_contract_rejects_inconsistent_winner_metadata():
+    observation = FakeBattle().observe()
+    bad = deepcopy(observation)
+    bad["result"]["winner_team_id"] = 0
+    with pytest.raises(ValueError, match="non-terminal result cannot name a winner"):
+        validate_observation(bad)
+
+    battle = FakeBattle()
+    battle.b_hp = 0
+    bad = battle.observe()
+    bad["result"]["winner_team_id"] = 1
+    bad["result"]["loser_team_id"] = 0
+    with pytest.raises(ValueError, match="disagree with team outcomes"):
+        validate_observation(bad)
 
 def test_stale_action_is_nonfatal_and_rejected():
     server, port = start_server()

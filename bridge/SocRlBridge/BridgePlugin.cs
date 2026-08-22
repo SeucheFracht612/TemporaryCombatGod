@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace SocRlBridge
 {
-    [BepInPlugin("dev.socrl.bridge", "SoC RL Bridge", "0.4.5.8")]
+    [BepInPlugin("dev.socrl.bridge", "SoC RL Bridge", "0.5.1.1")]
     public sealed class BridgePlugin : BaseUnityPlugin
     {
         private const int Port = 47111;
@@ -33,7 +33,7 @@ namespace SocRlBridge
                 throw new InvalidOperationException("Unity SynchronizationContext was null in BridgePlugin.Awake()");
 
             Logger.LogInfo(
-                "SoC RL Bridge 0.4.5.8 Awake on managed thread " + _unityThreadId +
+                "SoC RL Bridge 0.5.1.1 Awake on managed thread " + _unityThreadId +
                 "; sync_context=" + _unityContext.GetType().FullName);
 
             _adapter = new ReflectionSocGameAdapter();
@@ -46,7 +46,7 @@ namespace SocRlBridge
 
             Application.quitting += HandleApplicationQuitting;
             Logger.LogInfo(
-                "SoC RL Bridge 0.4.5.8 loaded. Live/simulation contracts and stale-action guards enabled.");
+                "SoC RL Bridge 0.5.1.1 loaded. Live/simulation contracts and stale-action guards enabled.");
         }
 
         private BridgeResponse DispatchThreadSafe(BridgeRequest request)
@@ -90,7 +90,7 @@ namespace SocRlBridge
                     return BridgeResponse.Success(request.id, new
                     {
                         bridge = "SocRlBridge",
-                        bridge_version = "0.4.5.8",
+                        bridge_version = "0.5.1.1",
                         protocol = ProtocolConstants.Version,
                         dispatch = "unity-synchronization-context"
                     });

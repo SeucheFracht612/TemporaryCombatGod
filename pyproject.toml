@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "soc-rl"
-version = "0.4.5.8"
+version = "0.5.1.1"
 description = "Research platform for reinforcement-learning agents in Songs of Conquest"
 requires-python = ">=3.11"
 dependencies = []

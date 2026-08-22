@@ -1,6 +1,6 @@
 # Battle observation schema
 
-Current schema: `soc-battle/0.4.1`
+Current schema: `soc-battle/0.5.1`
 
 The normalized observation is intentionally **not** a dump of Songs of Conquest's internal `BattleState`. It is a project-owned semantic contract designed for RL/search agents and for long-term public compatibility.
 
@@ -38,7 +38,7 @@ These fields are not game features. Python exposes `soc_rl.policy_view(observati
 
 ```json
 {
-  "schema": "soc-battle/0.4.1",
+  "schema": "soc-battle/0.5.1",
   "control": {
     "battle_identifier": "...",
     "state_hash": "..."
@@ -51,6 +51,7 @@ These fields are not game features. Python exposes `soc_rl.policy_view(observati
     "defending_team_id": 8
   },
   "board": {
+    "map_type": "Battle",
     "width": 13,
     "height": 9,
     "cells": []
@@ -65,20 +66,36 @@ These fields are not game features. Python exposes `soc_rl.policy_view(observati
   "troops": [],
   "commanders": [],
   "initiative": [],
+  "map_entities": [],
+  "result": {
+    "terminal": false,
+    "finalized": false,
+    "winner_team_id": null,
+    "loser_team_id": null,
+    "draw": false,
+    "outcomes": [],
+    "casualties": {"complete": true, "teams": []}
+  },
   "completeness": {}
 }
 ```
 
-### `board.cells[]`
+### `board` and `board.cells[]`
 
-Each board coordinate currently exposes:
+v0.5.1 exposes the player-visible battlefield geometry as a normalized grid. `board.map_type` is the SoC map-type identifier for the current battlefield. Each coordinate exposes:
 
 - `position: {x, y}`
 - `elevation`
-- `walkable_static` — static terrain walkability, before dynamic troop occupancy
-- `occupant_troop_id` — nullable
+- `walkable_static` — SoC's terrain-only static walkability before troop occupancy or map-entity blocking
+- `terrain` — manifest-local numeric IDs for `theme`, `type`, `custom_type`, `decoration`, `effect`, `water`, `standalone_decoration`, `road`, and `bridge`
+- `occupant_troop_id` — nullable troop occupancy
+- `map_entity_ids` — exposed map entities whose origin, blocking footprint, or interaction footprint touches the cell
+- `blocking_map_entity_ids` — exposed entities that block this cell
+- `interaction_map_entity_ids` — exposed entities with a legal interaction footprint on this cell
 
-Map-entity details and richer terrain semantics are scheduled for v0.5.
+The terrain-layer numbers are **not** declared as stable cross-version public enums. They are compact identifiers from the loaded SoC map manifest/build. Consumers that need human-readable terrain classes should resolve them through versioned environment metadata rather than hard-code numeric meanings across game versions.
+
+`walkable_static` deliberately remains terrain-only. Obstacles, destructibles, gates, and other battle map entities are represented separately so a policy can distinguish an impassable terrain tile from a dynamically stateful blocker.
 
 ### `teams[]`
 
@@ -120,6 +137,54 @@ The initiative queue is ordered and contains:
 - `round`
 - `has_waited`
 - `starting_position`
+
+### `map_entities[]`
+
+v0.5.1 exposes normalized **player-visible battle-map geometry** rather than serializer objects. Each record contains:
+
+- identity: `id`, `blueprint_id`, optional `name_key`, normalized `category`
+- origin: `position`
+- lifecycle visibility: `enabled=true`, `visible=true`
+- optional `owner_team_id` for claimable battle entities
+- `blocking: {mode, points}` where mode is `none`, `all`, `non_partners`, or `unknown`
+- `interaction_points`
+- optional `health: {current, max, lost}` for destructible/health-bearing entities
+
+Blocking and interaction points are absolute board coordinates and are cross-checked against the per-cell entity ID lists by the Python validator. The entity origin is included in `map_entity_ids` even when the actual blocking/interaction footprint is offset from it.
+
+The policy-facing observation intentionally filters SoC categories that are implementation-only or not legitimate visible tactical information: `utility`, `ai`, `developer`, `hidden`, and `trigger`. An enabled entity must also report `IsVisibleInGame=true` before it is exposed. This prevents hidden scripting/AI helpers from becoming accidental policy features while retaining visible obstacles, pickups, objectives, walls/gates, resources, effects, buildings, and other battle geometry.
+
+If a supported game build stops exposing required terrain or map-entity geometry fields, `completeness.terrain` / `completeness.map_entities` become `partial` and the corresponding missing-semantic marker is emitted rather than inventing values.
+
+### `result`
+
+v0.5.0 adds an explicit player-legal battle-result payload. It is present both
+while a battle is active and after it becomes terminal:
+
+- `terminal` — the tactical position has a conclusive outcome; this is distinct
+  from SoC's later battle-finalization lifecycle.
+- `finalized` — mirrors the authoritative finalized state.
+- `winner_team_id` / `loser_team_id` — nullable until a non-draw terminal result.
+- `draw` — true only for a terminal draw.
+- `outcomes[]` — attacker/defender outcome plus surviving stack/unit counts.
+- `casualties` — team-level tracked starting units, surviving tracked units and
+  net units lost from the original stacks.
+
+Outcome names are normalized to `inconclusive`, `victory`, `defeat`, `draw`,
+and `walkover`. The normal tactical calculation follows SoC's battle outcome
+rule: a side wins when it still has living troops and its opponent does not;
+both sides dead is a draw.
+
+Casualty statistics are auxiliary to the authoritative winner calculation. SoC's
+battle statistics provide the original `UnitsBeforeFight` baseline once; current
+tracked stack sizes come from the authoritative battle state. Isolated simulations
+copy that immutable baseline from the live source, so search branches do not depend
+on mutable statistics-manager counters. `units_lost` is therefore a deterministic
+net loss from original tracked stacks, not a count of repeated death events after
+resurrection. If a supported game build does not expose the starting-size fields,
+the payload uses `casualties.complete=false` instead of reconstructing or guessing
+missing historical values. The policy does not receive AI difficulty, threat
+heuristics, or other statistics-manager metadata.
 
 ## Schema evolution
 
