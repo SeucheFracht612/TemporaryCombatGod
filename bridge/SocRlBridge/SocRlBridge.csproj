@@ -20,6 +20,10 @@
       <HintPath>$(SOC_GAME_DIR)/BepInEx/core/BepInEx.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(SOC_GAME_DIR)/BepInEx/core/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="UnityEngine">
       <HintPath>$(SOC_GAME_DIR)/SongsOfConquest_Data/Managed/UnityEngine.dll</HintPath>
       <Private>false</Private>

@@ -1,7 +1,17 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Mapping
+
+from .actions import (
+    validate_action_set,
+    validate_agent_stale_reason,
+    validate_spell_target_options,
+)
+from .battle_role import BattleRole
+from .engine_state import SanitizedTransitionOutcome
+from .opaque_identity import CommanderRef, TeamRef, TroopRef
 
 PROTOCOL_VERSION = "soc-rl/0.1"
 DEFAULT_HOST = "127.0.0.1"
@@ -27,13 +37,21 @@ class StaleActionError(RuntimeError):
     structured result instead of relying on exceptions for normal live races.
     """
 
-    def __init__(self, reason: str | None = None, state_hash: str | None = None) -> None:
+    def __init__(self, reason: str | None = None) -> None:
         message = "battle state changed while resolving spell targets"
         if reason:
             message += f": {reason}"
         super().__init__(message)
         self.reason = reason
-        self.state_hash = state_hash
+
+
+class DecisionPointStaleError(ValueError):
+    """Closed signal for a public observation/lease refresh race."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        validate_agent_stale_reason(reason)
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +59,20 @@ class RpcRequest:
     request_id: str
     method: str
     params: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        for value, path in (
+            (self.request_id, "request id"),
+            (self.method, "request method"),
+        ):
+            if not isinstance(value, str):
+                raise TypeError(f"{path} must be a string")
+            if not value.strip():
+                raise ValueError(f"{path} must be non-empty")
+        if not isinstance(self.params, Mapping):
+            raise TypeError("request params must be an object")
+        if any(not isinstance(key, str) for key in self.params):
+            raise TypeError("request params keys must be strings")
 
     def to_wire(self) -> dict[str, Any]:
         return {
@@ -51,21 +83,25 @@ class RpcRequest:
         }
 
 
+# The transport step result is exactly the closed, policy-safe nominal transition
+# contract.  Keeping this alias preserves the convenient public name without
+# introducing a second, subtly different parser or an arbitrary ``info`` bag.
+StepResult = SanitizedTransitionOutcome
+
+
 @dataclass(frozen=True, slots=True)
-class StepResult:
-    observation: dict[str, Any]
-    reward: float
-    terminated: bool
-    truncated: bool
-    info: dict[str, Any]
+class BatchBranchResult:
+    """Ordered isolated child evaluations performed in one bridge dispatch."""
 
-    @property
-    def accepted(self) -> bool:
-        return bool(self.info.get("accepted", True))
-
-    @property
-    def stale_action(self) -> bool:
-        return bool(self.info.get("stale_action", False))
+    simulation_id: str
+    snapshot_id: str
+    entry_state_hash: str
+    branch_base_state_hash: str
+    rng_semantics: str
+    steps: tuple[StepResult, ...]
+    bridge_elapsed_ms: float
+    rpc_wall_ms: float
+    raw: dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,8 +118,9 @@ class BattleStatus:
     state_hash: str
     active: bool
     finalized: bool
-    current_troop_id: int | None
-    current_team_id: int | None
+    current_troop_ref: TroopRef | None
+    current_team_ref: TeamRef | None
+    current_commander_ref: CommanderRef | None
     round: int | None
     turn: int | None
     raw: dict[str, Any]
@@ -91,29 +128,109 @@ class BattleStatus:
 
 @dataclass(frozen=True, slots=True)
 class BattleActionSet:
-    state_hash: str
-    troop_id: int | None
-    team_id: int | None
-    actions: list[dict[str, Any]]
-    spell_actions: list[dict[str, Any]]
+    troop_ref: TroopRef | None
+    team_ref: TeamRef | None
+    commander_ref: CommanderRef | None
+    actions: tuple[dict[str, Any], ...]
+    spell_actions: tuple[dict[str, Any], ...]
     complete: bool
     incomplete_reasons: tuple[str, ...]
     raw: dict[str, Any]
 
+    def __post_init__(self) -> None:
+        raw = deepcopy(self.raw)
+        validate_action_set(raw)
+        actor = raw["actor"]
+        expected = (
+            actor["troop_ref"],
+            actor["team_ref"],
+            actor["commander_ref"],
+            tuple(raw["actions"]),
+            tuple(raw["spell_actions"]),
+            raw["complete"],
+            tuple(raw["incomplete_reasons"]),
+        )
+        actual = (
+            self.troop_ref,
+            self.team_ref,
+            self.commander_ref,
+            tuple(self.actions),
+            tuple(self.spell_actions),
+            self.complete,
+            tuple(self.incomplete_reasons),
+        )
+        if actual != expected:
+            raise ValueError("BattleActionSet fields disagree with its raw contract")
+        object.__setattr__(self, "actions", tuple(deepcopy(raw["actions"])))
+        object.__setattr__(
+            self, "spell_actions", tuple(deepcopy(raw["spell_actions"]))
+        )
+        object.__setattr__(
+            self, "incomplete_reasons", tuple(raw["incomplete_reasons"])
+        )
+        object.__setattr__(self, "raw", raw)
+
 
 @dataclass(frozen=True, slots=True)
 class SpellTargetOptions:
-    state_hash: str
+    troop_ref: TroopRef | None
+    team_ref: TeamRef | None
+    commander_ref: CommanderRef | None
     spell_id: int
-    target_count: int
-    target_index: int
-    selected_targets: list[dict[str, int]]
-    options: list[dict[str, int]]
+    target_count: int | None
+    target_index: int | None
+    selected_targets: tuple[dict[str, int], ...]
+    options: tuple[dict[str, int], ...]
     complete: bool
     can_cast: bool
     options_complete: bool
     stale: bool
+    stale_reason: str | None
     raw: dict[str, Any]
+
+    def __post_init__(self) -> None:
+        raw = deepcopy(self.raw)
+        validate_spell_target_options(raw)
+        actor = raw["actor"]
+        expected_target_count = None if self.stale else raw["target_count"]
+        expected_target_index = None if self.stale else raw["target_index"]
+        expected = (
+            actor["troop_ref"],
+            actor["team_ref"],
+            actor["commander_ref"],
+            raw["spell_id"],
+            expected_target_count,
+            expected_target_index,
+            tuple(raw["selected_targets"]),
+            tuple(raw["options"]),
+            raw["complete"],
+            raw["can_cast"],
+            raw["options_complete"],
+            raw["stale"],
+            raw["stale_reason"],
+        )
+        actual = (
+            self.troop_ref,
+            self.team_ref,
+            self.commander_ref,
+            self.spell_id,
+            self.target_count,
+            self.target_index,
+            tuple(self.selected_targets),
+            tuple(self.options),
+            self.complete,
+            self.can_cast,
+            self.options_complete,
+            self.stale,
+            self.stale_reason,
+        )
+        if actual != expected:
+            raise ValueError("SpellTargetOptions fields disagree with its raw contract")
+        object.__setattr__(
+            self, "selected_targets", tuple(deepcopy(raw["selected_targets"]))
+        )
+        object.__setattr__(self, "options", tuple(deepcopy(raw["options"])))
+        object.__setattr__(self, "raw", raw)
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +246,6 @@ class SpellResolutionResult:
     resolved: bool
     stale_action: bool
     stale_reason: str | None
-    state_hash: str | None
     incomplete: bool
     incomplete_reason: str | None
     resolution_exhausted: bool = False

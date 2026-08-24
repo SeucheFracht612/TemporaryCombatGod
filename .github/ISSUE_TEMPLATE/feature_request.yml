@@ -1,0 +1,30 @@
+name: Feature request
+description: Propose a reusable public-platform capability.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Research/platform problem
+      description: Explain the reusable need without assuming one model architecture.
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Proposed public contract
+      description: Include versioning, validation, ownership, and compatibility considerations.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: legal
+    attributes:
+      label: Repository hygiene
+      options:
+        - label: This proposal does not require redistributing game binaries, decompiled source, or extracted assets.
+          required: true

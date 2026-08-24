@@ -6,6 +6,21 @@ A fresh user can clone the repository, install the bridge, launch/generate suppo
 
 A 1.0 release does **not** need to contain a strong learned CombatGod model.
 
+This document is an outcome roadmap, not a claim that a milestone heading is
+already release-qualified. The current `0.5.3.3` tree already contains substantial
+later-stage platform scaffolding: fixture contracts, a Gymnasium adapter, action
+masks, random and heuristic baselines, benchmark/evaluation/replay APIs, packaging,
+CI, licensing, and repository-hygiene checks. Those implementations remain
+pre-1.0 until the corresponding public schemas are frozen and the real Songs of
+Conquest runtime is qualified.
+
+The remaining release-critical work is evidence-driven: qualify deterministic
+fixture creation and isolated multi-step/tree/lifecycle behavior on declared real
+game/runtime/content tuples; qualify fair stochastic continuations without hidden
+RNG foresight; close supported action/content coverage; verify clean installation
+end to end; and then freeze the public contracts. Fake-backend tests and a successful
+bridge compile do not satisfy those gates.
+
 ## v0.4 — Runtime contract
 
 - Live/Simulation API split
@@ -32,9 +47,13 @@ A 1.0 release does **not** need to contain a strong learned CombatGod model.
 - v0.5.0 explicit normalized battle result/winner/casualty payload
 - v0.5.1 normalized terrain layers + visible battle-map-entity geometry/health/ownership
 - v0.5.1.1 schema-preserving static-terrain observation cache for search throughput
+- v0.5.2.3 player-visible commander skills/battle stats + per-battle cached spell catalog RPC, compact catalog reference, unlocked/current-tier metadata and live affordability without per-step definition retransmission
+- v0.5.2.4 bridge-only reflection metadata caching for the observation hot path; no policy/schema semantics change
+- v0.5.2.5 diagnostic observation profiler for measuring per-component capture costs in live and isolated battles
+- v0.5.2.6 diagnostic isolated-step profiler for separating command execution, reactive settling, observation capture, client-dispatch suppression, and JSON response costs
 - finish any troop/stat fields still nullable across supported game builds
-- spell availability and commander skills
-- expose spellbook/ability metadata in the normalized observation
+- v0.5.3 effective research-gated troop-ability state + out-of-band normalized ability catalog (category/targeting/cost/turn/abort/reload/bacteria/summon metadata)
+- v0.5.3.3 fail-closed isolated lifecycle transactions, immutable manager-key cleanup, composite JSON+Bacteria settling, and strict Python lifecycle/result contracts
 - harden action enumeration against future spell-definition changes
 - hidden-information policy documented and tested
 
@@ -44,6 +63,7 @@ A 1.0 release does **not** need to contain a strong learned CombatGod model.
 - automatic battle creation/reset from scenario descriptors
 - configurable battle seeds/armies/maps
 - animation-free / accelerated simulation where possible
+- amortize confirmed Unity main-thread frame-dispatch latency with batched/vectorized simulation RPCs; report RPC wall time separately from bridge core compute
 - repeated episodes without restarting SoC
 
 ## v0.7 — RL-facing environment
@@ -84,7 +104,9 @@ Acceptance criteria:
 - complete legal combat action surface
 - normalized player-legal observations
 - automatic deterministic episode reset
-- isolated simulation suitable for search
+- isolated rendererless simulation qualified for exact replay
+- fair stochastic continuations (or explicit chance outcomes) qualified without
+  conditioning on hidden RNG state or its fixed future
 - reproducible benchmark suite
 - at least random + heuristic baselines
 - stable versioned Python API

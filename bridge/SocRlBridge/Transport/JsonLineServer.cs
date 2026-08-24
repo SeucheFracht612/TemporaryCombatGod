@@ -11,6 +11,10 @@ namespace SocRlBridge.Transport
 {
     internal sealed class JsonLineServer : IDisposable
     {
+        // Endpoint-specific validators apply much smaller semantic limits.  This
+        // transport ceiling exists before JSON parsing so one unterminated or huge
+        // line cannot force an unbounded string allocation on the bridge process.
+        private const int MaxRequestCharacters = 8 * 1024 * 1024;
         private readonly int _port;
         private readonly Func<BridgeRequest, BridgeResponse> _dispatch;
         private readonly Action<string> _logInfo;
@@ -85,21 +89,36 @@ namespace SocRlBridge.Transport
         {
             _logInfo("Python client connected from " + client.Client.RemoteEndPoint);
             using (var stream = client.GetStream())
-            using (var reader = new StreamReader(stream, new UTF8Encoding(false), false, 8192, true))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(false), 8192, true) { AutoFlush = true })
+            {
+            // The JSON wire contract is strict UTF-8. Replacement fallback would
+            // silently normalize malformed bytes before the closed JSON and
+            // identifier validators can see them.
+            var strictUtf8 = new UTF8Encoding(
+                encoderShouldEmitUTF8Identifier: false,
+                throwOnInvalidBytes: true);
+            using (var reader = new StreamReader(stream, strictUtf8, false, 8192, true))
+            using (var writer = new StreamWriter(stream, strictUtf8, 8192, true) { AutoFlush = true })
             {
                 string line;
-                while (_running && (line = reader.ReadLine()) != null)
+                while (_running && (line = ReadBoundedLine(reader)) != null)
                 {
                     BridgeResponse response;
                     BridgeRequest request = null;
+                    string responseId = null;
                     try
                     {
-                        request = JsonConvert.DeserializeObject<BridgeRequest>(line);
-                        if (request == null)
-                            throw new InvalidDataException("request decoded to null");
-
-                        if (request.protocol != ProtocolConstants.Version)
+                        if (!BridgeRequest.TryParseStrict(
+                                line,
+                                out request,
+                                out responseId,
+                                out var validationError))
+                        {
+                            response = BridgeResponse.Failure(
+                                responseId,
+                                "invalid_request",
+                                validationError);
+                        }
+                        else if (request.protocol != ProtocolConstants.Version)
                         {
                             response = BridgeResponse.Failure(
                                 request.id,
@@ -112,6 +131,9 @@ namespace SocRlBridge.Transport
                                 "RPC " + request.method + " received; dispatching from managed thread " +
                                 Thread.CurrentThread.ManagedThreadId);
                             response = _dispatch(request);
+                            if (response == null)
+                                throw new InvalidOperationException(
+                                    "RPC dispatcher returned a null response.");
                             _logInfo("RPC " + request.method + " completed");
                         }
                     }
@@ -119,7 +141,7 @@ namespace SocRlBridge.Transport
                     {
                         _logError("RPC handling failed: " + ex);
                         response = BridgeResponse.Failure(
-                            request?.id,
+                            request?.id ?? responseId,
                             "bridge_transport_error",
                             ex.Message,
                             ex.ToString());
@@ -128,7 +150,33 @@ namespace SocRlBridge.Transport
                     writer.WriteLine(JsonConvert.SerializeObject(response, Formatting.None));
                 }
             }
+            }
             _logInfo("Python client disconnected");
+        }
+
+        private static string ReadBoundedLine(TextReader reader)
+        {
+            if (reader == null) throw new ArgumentNullException(nameof(reader));
+            var line = new StringBuilder();
+            while (true)
+            {
+                var next = reader.Read();
+                if (next < 0)
+                {
+                    if (line.Length == 0) return null;
+                    break;
+                }
+                if (next == '\n') break;
+                if (line.Length >= MaxRequestCharacters)
+                {
+                    throw new InvalidDataException(
+                        "Bridge request line exceeds the transport character limit.");
+                }
+                line.Append((char)next);
+            }
+            if (line.Length > 0 && line[line.Length - 1] == '\r')
+                line.Length--;
+            return line.ToString();
         }
 
         public void Dispose()

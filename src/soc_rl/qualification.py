@@ -4,12 +4,87 @@ import json
 import math
 import statistics
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, Iterable
 
+from . import __version__ as PACKAGE_VERSION
 from .actions import ACTION_TYPES
 from .env import IsolatedSimulationEnv, LiveBattleEnv, _json_state_differences, _semantic_observation_hash
-from .observation import policy_view, state_hash as observation_state_hash
+from .evaluation import RunMetadata, runtime_schema_versions
+from .observation import owned_agent_observation
+from .protocol import BattleActionSet
+
+
+QUALIFICATION_SCHEMA = "soc-sim-qualification/0.5.5"
+EXACT_REPLAY_PROFILE = "soc-isolated-exact-replay-ready/1"
+# Compatibility name for callers of the pre-claim-split helper API. The profile
+# proves exact replay/isolation only; it is not a competitive-search profile.
+SEARCH_READY_PROFILE = EXACT_REPLAY_PROFILE
+COMPETITIVE_SEARCH_READINESS_STATUS = (
+    "stochastic_rng_continuations_not_implemented_or_qualified"
+)
+
+# A caller may deliberately lower these values for a quick diagnostic.  Such a run
+# can prove that its configured checks passed, but it is not the lifecycle/replay/tree
+# stress qualification required by the repository's exact-replay/isolation contract.
+_SEARCH_READY_MINIMUMS: tuple[tuple[str, int | float], ...] = (
+    ("cycles", 100),
+    ("branch_repeats", 3),
+    ("trajectory_depth", 8),
+    ("trajectory_repeats", 3),
+    ("tree_depth", 3),
+    ("tree_branching", 3),
+    ("tree_max_nodes", 40),
+    ("parallel_sims", 2),
+    ("spell_resolution_max_nodes", 4096),
+    ("spell_resolution_timeout", 2.0),
+    ("quiescence_checks", 5),
+    ("quiescence_interval", 0.05),
+)
+_SEARCH_READY_MEMORY_LIMIT_MB = 256.0
+_EVIDENCE_IDENTIFIER_MAX_LENGTH = 128
+
+
+def _evidence_identifier(value: Any, path: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{path} must be a string")
+    if not value or value != value.strip():
+        raise ValueError(f"{path} must be non-empty without surrounding whitespace")
+    if len(value) > _EVIDENCE_IDENTIFIER_MAX_LENGTH:
+        raise ValueError(
+            f"{path} must be at most {_EVIDENCE_IDENTIFIER_MAX_LENGTH} characters"
+        )
+    if any(character.isspace() or ord(character) < 32 for character in value):
+        raise ValueError(f"{path} must not contain whitespace or control characters")
+    return value
+
+
+def _optional_evidence_identifier(value: Any, path: str) -> str | None:
+    if value is None:
+        return None
+    return _evidence_identifier(value, path)
+
+
+def _runtime_evidence_report(
+    capabilities: dict[str, Any], ping: dict[str, Any]
+) -> dict[str, Any]:
+    """Classify runtime evidence without turning a fake fixture into a support claim."""
+
+    game_bound = capabilities.get("game_bound") is True
+    qualification_fixture = capabilities.get("qualification_fixture") is True
+    bridge_name = ping.get("bridge")
+    real_game = bool(
+        game_bound
+        and not qualification_fixture
+        and bridge_name == "SocRlBridge"
+    )
+    return {
+        "kind": "real_game" if real_game else "test_fixture_or_unbound",
+        "game_bound": game_bound,
+        "qualification_fixture": qualification_fixture,
+        "real_game": real_game,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +105,35 @@ class SimulationQualificationConfig:
     quiescence_interval: float = 0.05
 
     def validate(self) -> None:
+        for field in (
+            "cycles",
+            "branch_repeats",
+            "trajectory_depth",
+            "trajectory_repeats",
+            "tree_depth",
+            "tree_branching",
+            "tree_max_nodes",
+            "parallel_sims",
+            "spell_resolution_max_nodes",
+            "quiescence_checks",
+        ):
+            if type(getattr(self, field)) is not int:
+                raise TypeError(f"{field} must be an integer")
+        for field in (
+            "spell_resolution_timeout",
+            "memory_growth_limit_mb",
+            "quiescence_interval",
+        ):
+            value = getattr(self, field)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(f"{field} must be a real number")
+        if not isinstance(self.required_action_types, tuple) or not all(
+            isinstance(action_type, str)
+            for action_type in self.required_action_types
+        ):
+            raise TypeError("required_action_types must be a tuple of strings")
+        if len(set(self.required_action_types)) != len(self.required_action_types):
+            raise ValueError("required_action_types must not contain duplicates")
         if self.cycles < 1:
             raise ValueError("cycles must be >= 1")
         if self.branch_repeats < 2:
@@ -48,14 +152,20 @@ class SimulationQualificationConfig:
             raise ValueError("parallel_sims must be >= 1")
         if self.spell_resolution_max_nodes < 1:
             raise ValueError("spell_resolution_max_nodes must be >= 1")
-        if self.spell_resolution_timeout <= 0:
-            raise ValueError("spell_resolution_timeout must be > 0")
-        if self.memory_growth_limit_mb < 0:
-            raise ValueError("memory_growth_limit_mb must be >= 0")
+        if (
+            not math.isfinite(self.spell_resolution_timeout)
+            or self.spell_resolution_timeout <= 0
+        ):
+            raise ValueError("spell_resolution_timeout must be finite and > 0")
+        if (
+            not math.isfinite(self.memory_growth_limit_mb)
+            or self.memory_growth_limit_mb < 0
+        ):
+            raise ValueError("memory_growth_limit_mb must be finite and >= 0")
         if self.quiescence_checks < 2:
             raise ValueError("quiescence_checks must be >= 2")
-        if self.quiescence_interval <= 0:
-            raise ValueError("quiescence_interval must be > 0")
+        if not math.isfinite(self.quiescence_interval) or self.quiescence_interval <= 0:
+            raise ValueError("quiescence_interval must be finite and > 0")
         unknown = set(self.required_action_types) - ACTION_TYPES
         if unknown:
             raise ValueError(f"unknown required action types: {sorted(unknown)}")
@@ -73,22 +183,68 @@ class SimulationQualifier:
         self,
         live: LiveBattleEnv,
         config: SimulationQualificationConfig | None = None,
+        *,
+        fixture_id: str | None = None,
+        run_id: str | None = None,
     ) -> None:
         self.live = live
         self.client = live.client
         self.config = config or SimulationQualificationConfig()
         self.config.validate()
+        self.fixture_id = _optional_evidence_identifier(fixture_id, "fixture_id")
+        self.run_id = _evidence_identifier(
+            run_id or f"qualification-{uuid.uuid4().hex}", "run_id"
+        )
         self.timings: dict[str, list[float]] = {}
 
     def check_quiescence(self) -> dict[str, Any]:
         """Fast public preflight: prove an isolated simulation stays frozen across Unity frames."""
         return self._qualify_quiescence(self.live.status().state_hash)
 
+    def run_with_runtime_binding(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Run exact qualification between two full-runtime identity captures.
+
+        This is the release-evidence path used before fair-stochastic
+        qualification.  The temporary preflight simulations are destroyed before
+        the normal qualifier starts and after it finishes, so the existing
+        no-preexisting-simulations invariant remains authoritative.
+        """
+
+        entry = self._capture_fair_runtime_preflight()
+        report = self.run()
+        exit_preflight = self._capture_fair_runtime_preflight()
+        # Local imports avoid a module cycle: the stochastic runner validates
+        # exact qualification reports through this module.
+        from .stochastic_qualification_runner import (
+            build_exact_simulation_runtime_binding,
+        )
+
+        binding = build_exact_simulation_runtime_binding(
+            report,
+            entry_preflight=entry,
+            exit_preflight=exit_preflight,
+        )
+        return report, binding
+
+    def _capture_fair_runtime_preflight(self) -> Any:
+        from .stochastic_qualification_runner import (
+            IsolatedFairStochasticQualificationBackend,
+        )
+
+        with IsolatedSimulationEnv.create_from_live(self.client) as simulation:
+            with simulation.snapshot() as root:
+                backend = IsolatedFairStochasticQualificationBackend(
+                    simulation,
+                    root,
+                )
+                return backend.qualification_runtime_preflight()
+
     def run(self) -> dict[str, Any]:
+        ping = self.live.ping()
         capabilities = self.live.capabilities()
-        if not capabilities.get("isolated_simulation", False):
+        if capabilities.get("isolated_simulation") is not True:
             raise RuntimeError("bridge does not expose isolated_simulation=true")
-        if not capabilities.get("battle_sim_metrics", False):
+        if capabilities.get("battle_sim_metrics") is not True:
             raise RuntimeError("bridge does not expose battle_sim_metrics=true")
 
         live_before = self.live.status()
@@ -110,10 +266,12 @@ class SimulationQualifier:
 
         live_after = self.live.status()
         metrics_after = IsolatedSimulationEnv.metrics(self.client)
-        leak_free = (
-            int(metrics_after.get("simulation_count", -1)) == 0
-            and int(metrics_after.get("snapshot_count", -1)) == baseline_snapshot_count
+        resource_leaks = _resource_leak_report(
+            metrics_before,
+            metrics_after,
+            baseline_snapshot_count=baseline_snapshot_count,
         )
+        leak_free = bool(resource_leaks["verified"])
         live_unchanged = live_before.state_hash == live_after.state_hash
         memory = self._memory_report(metrics_before, metrics_after)
 
@@ -121,17 +279,123 @@ class SimulationQualifier:
             bool(phase.get("verified", False))
             for phase in (quiescence, lifecycle, action_families, trajectory, tree, parallel)
         )
-        verified = phases_verified and leak_free and live_unchanged and memory["stable"]
-        available_types = set(action_families.get("available_action_types", []))
-        globally_missing = sorted(ACTION_TYPES - available_types)
+        configured_correctness_checks_passed = (
+            phases_verified and leak_free and live_unchanged and memory["stable"]
+        )
+
+        action_coverage = _qualification_action_coverage(
+            action_families,
+            trajectory,
+            self.config.required_action_types,
+            tree=tree,
+        )
+        configured_checks_passed = (
+            configured_correctness_checks_passed
+            and action_coverage["required_action_coverage_complete"]
+        )
+        search_ready_profile = _search_ready_profile_report(
+            self.config,
+            phases={
+                "quiescence": quiescence,
+                "lifecycle": lifecycle,
+                "action_families": action_families,
+                "trajectory": trajectory,
+                "tree": tree,
+                "parallel": parallel,
+            },
+        )
+        runtime_evidence = _runtime_evidence_report(capabilities, ping)
+        exact_replay_ready = (
+            configured_checks_passed
+            and search_ready_profile["met"]
+            and runtime_evidence["real_game"]
+        )
+        # Exact cloned-RNG replay proves restoration/isolation, not that a search
+        # policy can sample legitimate stochastic continuations. Keep the generic
+        # and competitive claims closed until that separate contract is implemented
+        # and qualified against the real game.
+        stochastic_rng_sampling_qualified = False
+        competitive_search_ready = bool(
+            exact_replay_ready and stochastic_rng_sampling_qualified
+        )
+        schemas = runtime_schema_versions()
+        schemas["qualification"] = QUALIFICATION_SCHEMA
+        metadata = RunMetadata.from_runtime(
+            run_id=self.run_id,
+            environment_name="soc-rl",
+            environment_version=PACKAGE_VERSION,
+            ping=ping,
+            schemas=schemas,
+        )
 
         return {
-            "schema": "soc-sim-qualification/0.4.5",
-            "verified": verified,
-            "search_ready": verified,
-            "search_ready_scope": "current_game_build_and_position",
-            "global_regression_coverage_complete": not globally_missing,
-            "global_action_types_not_present_in_position": globally_missing,
+            "schema": QUALIFICATION_SCHEMA,
+            "fixture_id": self.fixture_id,
+            "metadata": metadata.to_dict(),
+            "runtime_evidence": runtime_evidence,
+            # `verified` remains the compatibility spelling for "all checks the
+            # caller configured passed".  It deliberately no longer implies that
+            # the canonical exact-replay/isolation stress profile was requested.
+            "verified": configured_checks_passed,
+            "configured_checks_passed": configured_checks_passed,
+            "configured_correctness_checks_passed": configured_correctness_checks_passed,
+            "exact_replay_ready": exact_replay_ready,
+            "simulation_search_ready": exact_replay_ready,
+            "position_simulation_search_ready": exact_replay_ready,
+            "stochastic_rng_sampling_qualified": stochastic_rng_sampling_qualified,
+            "competitive_search_ready": competitive_search_ready,
+            "competitive_search_readiness_status": (
+                COMPETITIVE_SEARCH_READINESS_STATUS
+            ),
+            "competitive_search_unmet_requirements": [
+                "stochastic_rng_sampling_qualified"
+            ],
+            "search_ready": competitive_search_ready,
+            "position_search_ready": competitive_search_ready,
+            "search_ready_scope": "competitive_search_current_game_build_and_position",
+            "canonical_search_ready_profile_met": search_ready_profile["met"],
+            "canonical_search_ready_configuration_met": search_ready_profile[
+                "configuration_met"
+            ],
+            "canonical_search_ready_evidence_met": search_ready_profile[
+                "evidence_met"
+            ],
+            "canonical_exact_replay_profile_met": search_ready_profile["met"],
+            "canonical_exact_replay_configuration_met": search_ready_profile[
+                "configuration_met"
+            ],
+            "canonical_exact_replay_evidence_met": search_ready_profile[
+                "evidence_met"
+            ],
+            "exact_replay_profile": search_ready_profile,
+            "search_ready_profile": search_ready_profile,
+            **action_coverage,
+            # A single live position cannot establish aggregate coverage across the
+            # Core/Spells/Abilities/RNG release fixtures.  A future suite aggregator
+            # owns this global claim; null is intentional, not a failed run.
+            "global_regression_coverage_complete": None,
+            "global_regression_coverage_status": "not_assessed_by_single_position_run",
+            # Deprecated root-only alias retained for readers of the 0.4.5 report.
+            "global_action_types_not_present_in_position": sorted(
+                ACTION_TYPES - set(action_coverage["root_action_types_available"])
+            ),
+            "deprecated_fields": {
+                "global_action_types_not_present_in_position": (
+                    "Root-only availability alias; use root_action_types_available."
+                ),
+                "search_ready_profile": (
+                    "Compatibility alias; use exact_replay_profile."
+                ),
+                "canonical_search_ready_profile_met": (
+                    "Compatibility alias; use canonical_exact_replay_profile_met."
+                ),
+                "canonical_search_ready_configuration_met": (
+                    "Compatibility alias; use canonical_exact_replay_configuration_met."
+                ),
+                "canonical_search_ready_evidence_met": (
+                    "Compatibility alias; use canonical_exact_replay_evidence_met."
+                ),
+            },
             "configuration": {
                 "cycles": self.config.cycles,
                 "branch_repeats": self.config.branch_repeats,
@@ -154,12 +418,7 @@ class SimulationQualifier:
                 "after_hash": live_after.state_hash,
                 "unchanged": live_unchanged,
             },
-            "resource_leaks": {
-                "verified": leak_free,
-                "baseline_snapshot_count": baseline_snapshot_count,
-                "final_snapshot_count": int(metrics_after.get("snapshot_count", -1)),
-                "final_simulation_count": int(metrics_after.get("simulation_count", -1)),
-            },
+            "resource_leaks": resource_leaks,
             "memory": memory,
             "performance": self._performance_report(),
             "metrics_before": metrics_before,
@@ -210,34 +469,23 @@ class SimulationQualifier:
             if action is None:
                 action_issue = "no_direct_action_available"
             else:
-                step = sim.step(
-                    action,
-                    expected_state_hash=action_set.state_hash,
-                    expected_troop_id=action_set.troop_id,
-                    expected_team_id=action_set.team_id,
-                )
+                step = sim.step(action)
                 action_accepted = bool(step.accepted)
                 if not action_accepted:
                     action_issue = "post_action_quiescence_step_rejected"
                 else:
-                    step_observation_state_hash = observation_state_hash(step.observation)
+                    # AgentObservation deliberately has no engine hash.  The
+                    # qualification controller samples the bridge-private status
+                    # immediately after the accepted step instead of recovering a
+                    # race-control value from policy input.
+                    step_observation_state_hash = sim.status().state_hash
                     post_action_hashes.append(step_observation_state_hash)
                     post_action_semantic_hashes.append(_semantic_observation_hash(step.observation))
-                    reported_hash_value = step.info.get("state_hash_after")
-                    if reported_hash_value:
-                        step_reported_state_hash = str(reported_hash_value)
+                    step_reported_state_hash = step_observation_state_hash
                     step_reported_hash_consistent = (
                         step_reported_state_hash == step_observation_state_hash
                     )
-                    observation_materialization = {
-                        "passes": step.info.get("observation_materialization_passes"),
-                        "state_changed": step.info.get(
-                            "observation_state_changed_during_materialization"
-                        ),
-                        "state_hashes": step.info.get(
-                            "observation_materialization_state_hashes"
-                        ),
-                    }
+                    observation_materialization = {}
 
                     # The bridge stores the exact raw state at the point sim.step
                     # returned. Ask for it on the next RPC and diff that A-side state
@@ -317,6 +565,10 @@ class SimulationQualifier:
 
         idle_stable = len(set(idle_hashes)) == 1
         post_action_stable = bool(post_action_hashes) and len(set(post_action_hashes)) == 1
+        post_action_semantic_stable = (
+            len(post_action_semantic_hashes) >= 2
+            and len(set(post_action_semantic_hashes)) == 1
+        )
         live_unchanged = self.live.status().state_hash == live_hash
         return {
             "verified": (
@@ -324,13 +576,16 @@ class SimulationQualifier:
                 and idle_stable
                 and action_accepted
                 and post_action_stable
+                and post_action_semantic_stable
                 and step_reported_hash_consistent
                 and step_immediate_hash_consistent
                 and live_unchanged
+                and action_issue is None
             ),
             "context_frozen": context_frozen,
             "stable_without_commands": idle_stable,
             "stable_after_action": post_action_stable,
+            "semantic_stable_after_action": post_action_semantic_stable,
             "post_action_checked": action is not None,
             "post_action_accepted": action_accepted,
             "post_action_issue": action_issue,
@@ -361,9 +616,25 @@ class SimulationQualifier:
                 t0 = time.perf_counter()
                 sim = IsolatedSimulationEnv.create_from_live(self.client)
                 self._sample("sim_create", t0)
-                source_hashes.append(str(sim.creation_info.get("source_state_hash", "")))
+                source_hash = str(sim.creation_info.get("source_state_hash", ""))
+                source_hashes.append(source_hash)
                 if not sim.creation_info.get("source_unchanged", False):
                     failures.append({"cycle": cycle, "reason": "source_changed_on_create"})
+                    break
+                if source_hash != live_hash:
+                    failures.append(
+                        {
+                            "cycle": cycle,
+                            "reason": "source_hash_changed_between_cycles",
+                            "expected": live_hash,
+                            "observed": source_hash,
+                        }
+                    )
+                    break
+                if not sim.creation_info.get("context_frozen", False):
+                    failures.append(
+                        {"cycle": cycle, "reason": "simulation_context_not_frozen"}
+                    )
                     break
                 t0 = time.perf_counter()
                 action_set = sim.action_set()
@@ -380,12 +651,7 @@ class SimulationQualifier:
                 action = self._pick_direct_action(action_set.actions)
                 if action is not None:
                     t0 = time.perf_counter()
-                    step = sim.step(
-                        action,
-                        expected_state_hash=action_set.state_hash,
-                        expected_troop_id=action_set.troop_id,
-                        expected_team_id=action_set.team_id,
-                    )
+                    step = sim.step(action)
                     self._sample("step", t0)
                     if not step.accepted:
                         failures.append({"cycle": cycle, "reason": "step_rejected"})
@@ -429,12 +695,17 @@ class SimulationQualifier:
                 break
 
         completed = self.config.cycles if not failures else int(failures[0].get("cycle", 0)) + 1
+        source_hash_consistent = len(set(source_hashes)) <= 1
         return {
-            "verified": not failures and completed == self.config.cycles,
+            "verified": (
+                not failures
+                and completed == self.config.cycles
+                and source_hash_consistent
+            ),
             "requested_cycles": self.config.cycles,
             "completed_cycles": completed,
             "failures": failures,
-            "source_hash_consistent": len(set(source_hashes)) <= 1,
+            "source_hash_consistent": source_hash_consistent,
         }
 
     def _qualify_action_families(self, live_hash: str) -> dict[str, Any]:
@@ -457,17 +728,20 @@ class SimulationQualifier:
                 branch = sim.check_branch_determinism(
                     action,
                     repeats=self.config.branch_repeats,
-                    expected_troop_id=action_set.troop_id,
-                    expected_team_id=action_set.team_id,
                     diagnostics=True,
                 )
                 self._sample("branch", t0)
                 results[action_type] = branch.to_dict()
 
-            covered = set(results)
-            coverage_complete = available <= covered and not resolution_issues
+            tested = set(results)
+            qualified = {
+                action_type
+                for action_type, branch in results.items()
+                if _branch_report_is_qualified(branch)
+            }
+            coverage_complete = available <= qualified and not resolution_issues
             required = set(self.config.required_action_types)
-            required_coverage_complete = required <= covered
+            root_required_coverage_complete = required <= qualified
             deterministic = all(
                 item.get("deterministic", False)
                 and item.get("semantic_deterministic", False)
@@ -476,17 +750,41 @@ class SimulationQualifier:
             )
             live_unchanged = self.live.status().state_hash == live_hash
             return {
-                # Search-safety qualification must not depend on this arbitrary position
-                # containing every known action family. Dedicated regression fixtures can
-                # promote specific families to hard requirements via required_action_types.
-                "verified": bool(results) and required_coverage_complete and deterministic and live_unchanged,
+                # This phase owns root-position qualification only. Run-wide required
+                # coverage is evaluated after the verified trajectory is available.
+                "verified": (
+                    bool(results)
+                    and coverage_complete
+                    and deterministic
+                    and live_unchanged
+                ),
+                "root_action_types_available": sorted(available),
+                "root_action_types_tested": sorted(tested),
+                "root_action_types_qualified": sorted(qualified),
+                "root_action_types_unqualified": sorted(available - qualified),
+                "root_coverage_complete": coverage_complete,
                 "available_action_types": sorted(available),
-                "tested_action_types": sorted(covered),
+                "tested_action_types": sorted(tested),
                 "known_action_types_not_available": sorted(ACTION_TYPES - available),
                 "coverage_complete_for_position": coverage_complete,
                 "required_action_types": sorted(required),
-                "required_coverage_complete": required_coverage_complete,
-                "required_action_types_missing": sorted(required - covered),
+                "root_required_action_coverage_complete": root_required_coverage_complete,
+                "root_required_action_types_missing": sorted(required - qualified),
+                # Deprecated root-only aliases. They no longer gate this phase or the
+                # run; use the top-level run-wide fields for release requirements.
+                "required_coverage_complete": root_required_coverage_complete,
+                "required_action_types_missing": sorted(required - qualified),
+                "deprecated_fields": {
+                    "available_action_types": "Use root_action_types_available.",
+                    "tested_action_types": "Use root_action_types_tested.",
+                    "coverage_complete_for_position": "Use root_coverage_complete.",
+                    "required_coverage_complete": (
+                        "Root-only alias; use top-level required_action_coverage_complete."
+                    ),
+                    "required_action_types_missing": (
+                        "Root-only alias; use top-level required_action_types_missing."
+                    ),
+                },
                 "deterministic": deterministic,
                 "live_unchanged": live_unchanged,
                 "resolution_issues": resolution_issues,
@@ -500,10 +798,30 @@ class SimulationQualifier:
         # destroyed, so diagnostics never require more simulation capacity than
         # the actual trajectory qualification. Each mode gets a fresh runtime.
         result["query_sequence_probes"] = self._trajectory_query_sequence_probes(
-            result.get("trajectory", [])
+            result.get("trajectory", []),
+            root_semantic_hash=result.get("root_semantic_hash"),
+        )
+        result["query_sequence_probes_verified"] = _query_sequence_probes_are_verified(
+            result["query_sequence_probes"]
         )
         result["live_unchanged"] = self.live.status().state_hash == live_hash
-        result["verified"] = bool(result.get("verified")) and result["live_unchanged"]
+        result["verified"] = (
+            bool(result.get("verified"))
+            and result["query_sequence_probes_verified"]
+            and result["live_unchanged"]
+        )
+        exercised_types = {
+            str(item.get("action", {}).get("type"))
+            for item in result.get("trajectory", [])
+            if item.get("action", {}).get("type") in ACTION_TYPES
+        }
+        result["trajectory_action_types_exercised"] = sorted(exercised_types)
+        result["trajectory_action_types_qualified"] = (
+            sorted(exercised_types) if result["verified"] else []
+        )
+        result["trajectory_action_types_unqualified"] = (
+            [] if result["verified"] else sorted(exercised_types)
+        )
         return result
 
     def _qualify_tree(self, live_hash: str) -> dict[str, Any]:
@@ -518,22 +836,51 @@ class SimulationQualifier:
                 try:
                     sim.load_state(root.snapshot_id)
                 finally:
-                    sim.release_state(root.snapshot_id)
+                    if not sim.release_state(root.snapshot_id):
+                        raise RuntimeError(
+                            "tree root snapshot disappeared before release proof"
+                        )
 
             same_signature = first["signature"] == second["signature"]
             live_unchanged = self.live.status().state_hash == live_hash
+            target_nodes = _tree_target_node_count(
+                self.config.tree_depth,
+                self.config.tree_branching,
+                self.config.tree_max_nodes,
+            )
+            target_branching = min(
+                self.config.tree_branching,
+                max(1, self.config.tree_max_nodes - 1),
+            )
+            stress_complete = all(
+                int(run.get("nodes", 0)) >= target_nodes
+                and int(run.get("max_depth", 0)) >= self.config.tree_depth
+                and int(run.get("min_branching_observed", 0))
+                >= target_branching
+                for run in (first, second)
+            )
             verified = (
                 same_signature
                 and first["completed"]
                 and second["completed"]
+                and stress_complete
                 and root_restored
                 and live_unchanged
+            )
+            exercised_types = set(first.get("action_types", [])) | set(
+                second.get("action_types", [])
             )
             return {
                 "verified": verified,
                 "deterministic": same_signature,
+                "stress_complete": stress_complete,
+                "target_nodes": target_nodes,
+                "target_depth": self.config.tree_depth,
+                "target_branching": target_branching,
                 "root_restored": root_restored,
                 "live_unchanged": live_unchanged,
+                "tree_action_types_exercised": sorted(exercised_types),
+                "tree_action_types_qualified": sorted(exercised_types) if verified else [],
                 "first": first,
                 "second": second,
             }
@@ -561,45 +908,82 @@ class SimulationQualifier:
                 }
 
             hashes = [sim.status().state_hash for sim in simulations]
+            contexts_frozen = all(
+                bool(getattr(sim, "creation_info", {}).get("context_frozen", False))
+                for sim in simulations
+            )
+            peer_hashes_before = hashes[1:]
+            peer_hashes_after = list(peer_hashes_before)
+            mutation_observed: bool | None = None
             if len(simulations) >= 2:
                 first = simulations[0]
-                second = simulations[1]
-                second_before = second.status().state_hash
+                first_before = hashes[0]
                 aset = first.action_set()
                 action = self._pick_direct_action(aset.actions)
                 if action is None:
                     isolation_verified = False
                 else:
-                    step = first.step(
-                        action,
-                        expected_state_hash=aset.state_hash,
-                        expected_troop_id=aset.troop_id,
-                        expected_team_id=aset.team_id,
+                    step = first.step(action)
+                    first_after = first.status().state_hash
+                    mutation_observed = step.accepted and first_after != first_before
+                    peer_hashes_after = [
+                        sim.status().state_hash for sim in simulations[1:]
+                    ]
+                    isolation_verified = bool(
+                        contexts_frozen
+                        and mutation_observed
+                        and peer_hashes_after == peer_hashes_before
                     )
-                    isolation_verified = step.accepted and second.status().state_hash == second_before
+            else:
+                isolation_verified = contexts_frozen
             live_unchanged = self.live.status().state_hash == live_hash
             return {
-                "verified": isolation_verified and live_unchanged and len(simulations) >= 1,
+                "verified": (
+                    isolation_verified
+                    and live_unchanged
+                    and len(simulations) >= self.config.parallel_sims
+                ),
                 "capacity": len(simulations),
                 "requested": self.config.parallel_sims,
                 "requested_capacity_met": len(simulations) >= self.config.parallel_sims,
                 "isolation_verified": isolation_verified,
+                "contexts_frozen": contexts_frozen,
+                "mutation_observed": mutation_observed,
+                "peer_hashes_before": peer_hashes_before,
+                "peer_hashes_after": peer_hashes_after,
+                "all_peers_unchanged": peer_hashes_after == peer_hashes_before,
                 "live_unchanged": live_unchanged,
                 "initial_state_hashes": hashes,
                 "creation_errors": creation_errors,
             }
         finally:
+            cleanup_errors: list[str] = []
             for sim in reversed(simulations):
                 t0 = time.perf_counter()
                 try:
-                    sim.destroy()
+                    if not sim.destroy():
+                        cleanup_errors.append(
+                            f"{sim.simulation_id}:destroy returned false"
+                        )
+                except Exception as exc:
+                    cleanup_errors.append(
+                        f"{sim.simulation_id}:{type(exc).__name__}:{exc}"
+                    )
                 finally:
                     self._sample("sim_destroy", t0)
+            if cleanup_errors:
+                raise RuntimeError(
+                    "parallel simulation cleanup did not prove every destroy: "
+                    + "; ".join(cleanup_errors)
+                )
 
     # ------------------------------------------------------------ trajectory
 
     def _trajectory_determinism(self, sim: IsolatedSimulationEnv) -> dict[str, Any]:
+        root_observation = sim.observe()
+        root_semantic_hash = _semantic_hash(root_observation)
         root = sim.save_state(include_payload=False)
+        root_hash_coherent = sim.status().state_hash == root.state_hash
         trajectory: list[dict[str, Any]] = []
         generation_observations: list[dict[str, Any]] = []
         generation_raw_states: list[Any] = []
@@ -629,20 +1013,18 @@ class SimulationQualifier:
                 if action is None:
                     generation_issue = issue or "no_action"
                     break
-                before_hash = action_set.state_hash
+                before_hash = status.state_hash
                 before_actor = {
-                    "troop_id": action_set.troop_id,
-                    "team_id": action_set.team_id,
+                    "troop_ref": action_set.troop_ref,
+                    "team_ref": action_set.team_ref,
                 }
                 t0 = time.perf_counter()
-                result = sim.step(
-                    action,
-                    expected_state_hash=before_hash,
-                    expected_troop_id=action_set.troop_id,
-                    expected_team_id=action_set.team_id,
-                )
+                result = sim.step(action)
                 self._sample("step", t0)
-                after_hash = observation_state_hash(result.observation)
+                if not result.accepted:
+                    generation_issue = "action_rejected"
+                    break
+                after_hash = sim.status().state_hash
                 semantic_hash = _semantic_hash(result.observation)
                 trajectory.append(
                     {
@@ -655,9 +1037,12 @@ class SimulationQualifier:
                         "reward": result.reward,
                         "terminated": result.terminated,
                         "truncated": result.truncated,
+                        "accepted": result.accepted,
                     }
                 )
-                generation_observations.append(policy_view(result.observation))
+                generation_observations.append(
+                    dict(owned_agent_observation(result.observation))
+                )
                 generation_raw_states.append(sim.observe_raw().get("state"))
                 previous_after_hash = after_hash
                 if result.terminated or result.truncated:
@@ -669,6 +1054,7 @@ class SimulationQualifier:
                 sim.load_state(root.snapshot_id)
                 hashes: list[str] = []
                 semantic_hashes: list[str] = []
+                step_signatures: list[dict[str, Any]] = []
                 failure: str | None = None
                 mismatch_diagnostics: list[dict[str, Any]] = []
                 for item in trajectory:
@@ -699,20 +1085,31 @@ class SimulationQualifier:
                             f"pre_step_hash_mismatch:{status.state_hash}!={item['before_hash']}"
                         )
                         break
-                    actor = item["actor"]
-                    result = sim.step(
-                        dict(item["action"]),
-                        expected_state_hash=item["before_hash"],
-                        expected_troop_id=actor["troop_id"],
-                        expected_team_id=actor["team_id"],
+                    replay_action = dict(item["action"])
+                    replay_action_set = sim.action_set()
+                    binding_issue = self._bind_recorded_action(
+                        sim,
+                        replay_action_set,
+                        replay_action,
                     )
-                    observed_hash = observation_state_hash(result.observation)
+                    if binding_issue is not None:
+                        failure = binding_issue
+                        break
+                    result = sim.step(replay_action)
+                    observed_hash = sim.status().state_hash
                     observed_semantic_hash = _semantic_hash(result.observation)
                     hashes.append(observed_hash)
                     semantic_hashes.append(observed_semantic_hash)
+                    observed_signature = _step_signature(
+                        result,
+                        state_hash=observed_hash,
+                        semantic_hash=observed_semantic_hash,
+                    )
+                    step_signatures.append(observed_signature)
                     expected_hash = str(item["after_hash"])
                     expected_semantic_hash = str(item["semantic_hash"])
-                    if observed_hash != expected_hash or observed_semantic_hash != expected_semantic_hash:
+                    expected_signature = _trajectory_item_signature(item)
+                    if observed_signature != expected_signature:
                         replay_raw = sim.observe_raw().get("state")
                         expected_raw = (
                             generation_raw_states[step_index]
@@ -724,7 +1121,9 @@ class SimulationQualifier:
                             if step_index < len(generation_observations)
                             else None
                         )
-                        replay_semantic = policy_view(result.observation)
+                        replay_semantic = dict(
+                            owned_agent_observation(result.observation)
+                        )
                         mismatch_diagnostics.append(
                             {
                                 "kind": "post_step_mismatch",
@@ -734,6 +1133,8 @@ class SimulationQualifier:
                                 "observed_hash": observed_hash,
                                 "expected_semantic_hash": expected_semantic_hash,
                                 "observed_semantic_hash": observed_semantic_hash,
+                                "expected_step_signature": expected_signature,
+                                "observed_step_signature": observed_signature,
                                 "raw_state_differences": (
                                     _json_state_differences(expected_raw, replay_raw)
                                     if expected_raw is not None and replay_raw is not None
@@ -746,6 +1147,12 @@ class SimulationQualifier:
                                 ),
                             }
                         )
+                        failure = (
+                            "action_rejected"
+                            if not result.accepted
+                            else "step_signature_mismatch"
+                        )
+                        break
                     if not result.accepted:
                         failure = "action_rejected"
                         break
@@ -754,27 +1161,41 @@ class SimulationQualifier:
                         "run": run,
                         "hashes": hashes,
                         "semantic_hashes": semantic_hashes,
+                        "step_signatures": step_signatures,
                         "failure": failure,
                         "mismatch_diagnostics": mismatch_diagnostics,
                     }
                 )
 
-            # Diagnostic-only probes. These do not relax or contribute to the
-            # trajectory acceptance result; they isolate non-serialized restore
-            # runtime from read/query side effects.
+            # Repeated restores are correctness gates as well as diagnostics: a
+            # serialized hash that restores while policy semantics drift is not a
+            # search-safe snapshot contract.
             restore_probe: list[dict[str, Any]] = []
             restore_reference: Any = None
             for restore_index in range(4):
                 restored_observation = sim.load_state(root.snapshot_id)
-                restored_semantic = policy_view(restored_observation)
+                restored_semantic = dict(
+                    owned_agent_observation(restored_observation)
+                )
                 restored_raw = sim.observe_raw().get("state")
+                restored_state_hash = sim.status().state_hash
+                restored_semantic_hash = _semantic_hash(restored_observation)
+                post_query_state_hash = sim.status().state_hash
                 if restore_reference is None:
                     restore_reference = restored_semantic
                 restore_probe.append(
                     {
                         "restore_index": restore_index,
-                        "state_hash": observation_state_hash(restored_observation),
-                        "semantic_hash": _semantic_hash(restored_observation),
+                        "state_hash": restored_state_hash,
+                        "semantic_hash": restored_semantic_hash,
+                        "state_hash_matches_root": restored_state_hash == root.state_hash,
+                        "semantic_hash_matches_root": (
+                            restored_semantic_hash == root_semantic_hash
+                        ),
+                        "post_query_state_hash": post_query_state_hash,
+                        "post_query_state_hash_matches_root": (
+                            post_query_state_hash == root.state_hash
+                        ),
                         "highest_child_id": (
                             restored_raw.get("_highestChildId")
                             if isinstance(restored_raw, dict)
@@ -789,24 +1210,39 @@ class SimulationQualifier:
                 )
 
             expected_hashes = [item["after_hash"] for item in trajectory]
-            expected_semantic = [item["semantic_hash"] for item in trajectory]
+            expected_semantic_hashes = [
+                item["semantic_hash"] for item in trajectory
+            ]
+            expected_step_signatures = [
+                _trajectory_item_signature(item) for item in trajectory
+            ]
             deterministic = bool(trajectory) and all(
                 run["failure"] is None
                 and run["hashes"] == expected_hashes
-                and run["semantic_hashes"] == expected_semantic
+                and run["semantic_hashes"] == expected_semantic_hashes
+                and run["step_signatures"] == expected_step_signatures
                 for run in replay_runs
             )
             min_required = min(3, self.config.trajectory_depth)
-            enough_depth = len(trajectory) >= min_required or (
-                trajectory and trajectory[-1]["terminated"]
-            )
+            enough_depth = len(trajectory) >= min_required
+            restore_probe_verified = _restore_probe_is_verified(restore_probe)
             sim.load_state(root.snapshot_id)
             base_restored = sim.status().state_hash == root.state_hash
             return {
-                "verified": deterministic and enough_depth and base_restored and generation_issue is None,
+                "verified": (
+                    deterministic
+                    and enough_depth
+                    and base_restored
+                    and root_hash_coherent
+                    and restore_probe_verified
+                    and generation_issue is None
+                ),
                 "deterministic": deterministic,
                 "base_restored": base_restored,
+                "root_hash_coherent": root_hash_coherent,
+                "root_semantic_hash": root_semantic_hash,
                 "generated_steps": len(trajectory),
+                "requested_steps": self.config.trajectory_depth,
                 "minimum_steps_required": min_required,
                 "ended_terminal": bool(trajectory and trajectory[-1]["terminated"]),
                 "generation_issue": generation_issue,
@@ -814,26 +1250,55 @@ class SimulationQualifier:
                 "trajectory": trajectory,
                 "replay_runs": replay_runs,
                 "restore_probe": restore_probe,
+                "restore_probe_verified": restore_probe_verified,
             }
         finally:
             try:
                 sim.load_state(root.snapshot_id)
             finally:
-                sim.release_state(root.snapshot_id)
+                if not sim.release_state(root.snapshot_id):
+                    raise RuntimeError(
+                        "trajectory root snapshot disappeared before release proof"
+                    )
 
     def _trajectory_query_sequence_probes(
-        self, trajectory: list[dict[str, Any]]
+        self,
+        trajectory: list[dict[str, Any]],
+        *,
+        root_semantic_hash: str | None,
     ) -> list[dict[str, Any]]:
         probes: list[dict[str, Any]] = []
         if not trajectory:
             return probes
-        for mode in ("direct", "action_set", "generation_queries"):
-            probe_result: dict[str, Any] = {"mode": mode, "steps": [], "error": None}
+        for mode in (
+            "action_set",
+            "observation_action_set",
+            "generation_queries",
+        ):
+            probe_result: dict[str, Any] = {
+                "mode": mode,
+                "steps": [],
+                "error": None,
+                "verified": False,
+            }
             try:
                 with IsolatedSimulationEnv.create_from_live(self.client) as probe:
+                    probe_result["context_frozen"] = bool(
+                        probe.creation_info.get("context_frozen", False)
+                    )
+                    initial_state_hash_before_queries = probe.status().state_hash
                     initial_observation = probe.observe()
                     initial_raw = probe.observe_raw().get("state")
+                    initial_state_hash_after_queries = probe.status().state_hash
+                    probe_result["initial_queries_preserved_state"] = (
+                        initial_state_hash_before_queries
+                        == initial_state_hash_after_queries
+                    )
                     probe_result["initial_semantic_hash"] = _semantic_hash(initial_observation)
+                    probe_result["initial_semantic_matches_root"] = (
+                        root_semantic_hash is not None
+                        and probe_result["initial_semantic_hash"] == root_semantic_hash
+                    )
                     probe_result["initial_highest_child_id"] = (
                         initial_raw.get("_highestChildId")
                         if isinstance(initial_raw, dict)
@@ -843,32 +1308,54 @@ class SimulationQualifier:
                         step_index = int(item["index"])
                         probe_status = probe.status()
                         expected_hash = probe_status.state_hash
-                        probe_actor = item["actor"]
-                        if mode != "direct":
-                            probe_action_set = probe.action_set()
-                            expected_hash = probe_action_set.state_hash
-                            if mode == "generation_queries":
-                                # Repeat the representative-action discovery used
-                                # by trajectory generation. The chosen action is
-                                # intentionally ignored; only query side effects
-                                # are under test.
-                                self._choose_trajectory_action(
-                                    probe, probe_action_set, step_index
-                                )
-                        probe_step = probe.step(
+                        if mode == "observation_action_set":
+                            probe.observe()
+                        probe_action_set = probe.action_set()
+                        if mode == "generation_queries":
+                            # Repeat the representative-action discovery used by
+                            # trajectory generation. The chosen action is ignored;
+                            # only query side effects are under test.
+                            self._choose_trajectory_action(
+                                probe, probe_action_set, step_index
+                            )
+                        binding_issue = self._bind_recorded_action(
+                            probe,
+                            probe_action_set,
                             dict(item["action"]),
-                            expected_state_hash=expected_hash,
-                            expected_troop_id=probe_actor["troop_id"],
-                            expected_team_id=probe_actor["team_id"],
                         )
+                        if binding_issue is not None:
+                            probe_result["error"] = binding_issue
+                            break
+                        pre_step_queries_preserved_state = (
+                            probe.status().state_hash == expected_hash
+                        )
+                        probe_step = probe.step(dict(item["action"]))
                         probe_raw = probe.observe_raw().get("state")
+                        observed_semantic_hash = _semantic_hash(probe_step.observation)
+                        observed_signature = _step_signature(
+                            probe_step,
+                            # Simulation identifiers may differ between fresh probe
+                            # containers, so only policy/result semantics are compared.
+                            state_hash=None,
+                            semantic_hash=observed_semantic_hash,
+                        )
+                        expected_signature = _trajectory_item_signature(
+                            item,
+                            include_state_hash=False,
+                        )
                         probe_result["steps"].append(
                             {
                                 "step_index": step_index,
                                 "action_type": item["action"].get("type"),
                                 "spell": item["action"].get("spell"),
                                 "accepted": probe_step.accepted,
-                                "semantic_hash": _semantic_hash(probe_step.observation),
+                                "semantic_hash": observed_semantic_hash,
+                                "expected_step_signature": expected_signature,
+                                "observed_step_signature": observed_signature,
+                                "matches_expected": observed_signature == expected_signature,
+                                "pre_step_queries_preserved_state": (
+                                    pre_step_queries_preserved_state
+                                ),
                                 "highest_child_id": (
                                     probe_raw.get("_highestChildId")
                                     if isinstance(probe_raw, dict)
@@ -878,6 +1365,18 @@ class SimulationQualifier:
                         )
                         if not probe_step.accepted:
                             break
+                    probe_result["verified"] = bool(
+                        probe_result.get("context_frozen", False)
+                        and probe_result.get("initial_queries_preserved_state", False)
+                        and probe_result.get("initial_semantic_matches_root", False)
+                        and len(probe_result["steps"]) == len(trajectory)
+                        and all(
+                            step.get("accepted", False)
+                            and step.get("matches_expected", False)
+                            and step.get("pre_step_queries_preserved_state", False)
+                            for step in probe_result["steps"]
+                        )
+                    )
             except Exception as exc:
                 probe_result["error"] = f"{type(exc).__name__}: {exc}"
             probes.append(probe_result)
@@ -890,6 +1389,9 @@ class SimulationQualifier:
         action_types: set[str] = set()
         counters = {"nodes": 1, "edges": 0, "leaves": 0, "max_depth": 0}
         failures: list[str] = []
+        rejected_steps: list[dict[str, Any]] = []
+        resolution_issues: list[dict[str, Any]] = []
+        expanded_branch_counts: list[int] = []
         started = time.perf_counter()
 
         def visit(snapshot_id: str, depth: int, path: tuple[int, ...]) -> None:
@@ -907,38 +1409,76 @@ class SimulationQualifier:
             if not action_set.complete:
                 failures.append("incomplete_action_set")
                 return
-            candidates, _ = self._candidate_actions(sim, action_set, self.config.tree_branching)
+            candidates, candidate_resolution_issues = self._candidate_actions(
+                sim, action_set, self.config.tree_branching
+            )
+            if candidate_resolution_issues:
+                failures.append("action_resolution_issue")
+                resolution_issues.extend(
+                    {
+                        "path": list(path),
+                        **dict(issue),
+                    }
+                    for issue in candidate_resolution_issues
+                )
+                return
             if not candidates:
                 counters["leaves"] += 1
                 signature.append({"path": list(path), "state_hash": status.state_hash})
                 return
 
+            expanded_children = 0
             for index, action in enumerate(candidates):
                 if counters["nodes"] >= self.config.tree_max_nodes:
                     break
                 sim.load_state(snapshot_id)
                 aset = sim.action_set()
-                if aset.state_hash != status.state_hash:
+                if not aset.complete:
+                    failures.append("incomplete_action_set_after_restore")
+                    return
+                if sim.status().state_hash != status.state_hash:
                     failures.append("node_restore_hash_changed")
                     return
                 t0 = time.perf_counter()
-                result = sim.step(
-                    action,
-                    expected_state_hash=aset.state_hash,
-                    expected_troop_id=aset.troop_id,
-                    expected_team_id=aset.team_id,
-                )
+                result = sim.step(action)
                 self._sample("tree_step", t0)
                 counters["edges"] += 1
-                counters["nodes"] += 1
-                action_types.add(str(action.get("type")))
                 child_path = (*path, index)
-                child_hash = observation_state_hash(result.observation)
+                child_hash = sim.status().state_hash
+                if not result.accepted:
+                    failures.append("action_rejected")
+                    rejected_steps.append(
+                        {
+                            "path": list(child_path),
+                            "action": dict(action),
+                            "state_hash": child_hash,
+                            "stale_reason": result.stale_reason,
+                        }
+                    )
+                    signature.append(
+                        {
+                            "path": list(child_path),
+                            "action": _action_key(action),
+                            "state_hash": child_hash,
+                            "accepted": False,
+                        }
+                    )
+                    return
+                counters["nodes"] += 1
+                counters["max_depth"] = max(counters["max_depth"], depth + 1)
+                expanded_children += 1
+                action_types.add(str(action.get("type")))
+                semantic_hash = _semantic_hash(result.observation)
                 signature.append(
                     {
                         "path": list(child_path),
                         "action": _action_key(action),
                         "state_hash": child_hash,
+                        "semantic_hash": semantic_hash,
+                        "reward": result.reward,
+                        "terminated": result.terminated,
+                        "truncated": result.truncated,
+                        "accepted": True,
                     }
                 )
                 if result.terminated or result.truncated or depth + 1 >= self.config.tree_depth:
@@ -948,7 +1488,14 @@ class SimulationQualifier:
                 try:
                     visit(child.snapshot_id, depth + 1, child_path)
                 finally:
-                    sim.release_state(child.snapshot_id)
+                    if not sim.release_state(child.snapshot_id):
+                        raise RuntimeError(
+                            "tree child snapshot disappeared before release proof"
+                        )
+                if failures:
+                    return
+
+            expanded_branch_counts.append(expanded_children)
 
         visit(root_snapshot_id, 0, ())
         sim.load_state(root_snapshot_id)
@@ -957,6 +1504,15 @@ class SimulationQualifier:
             **counters,
             "action_types": sorted(action_types),
             "failures": failures,
+            "rejected_steps": rejected_steps,
+            "resolution_issues": resolution_issues,
+            "expanded_branch_counts": expanded_branch_counts,
+            "min_branching_observed": (
+                min(expanded_branch_counts) if expanded_branch_counts else 0
+            ),
+            "max_branching_observed": (
+                max(expanded_branch_counts) if expanded_branch_counts else 0
+            ),
             "signature": signature,
             "elapsed_ms": (time.perf_counter() - started) * 1000.0,
         }
@@ -966,7 +1522,7 @@ class SimulationQualifier:
     def _representative_actions(
         self,
         sim: IsolatedSimulationEnv,
-        action_set,
+        action_set: BattleActionSet,
     ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
         representatives: dict[str, dict[str, Any]] = {}
         for action in sorted(action_set.actions, key=_action_key):
@@ -977,7 +1533,6 @@ class SimulationQualifier:
             for choice in sorted(action_set.spell_actions, key=_action_key):
                 resolution = sim.resolve_spell_choice(
                     choice,
-                    expected_state_hash=action_set.state_hash,
                     max_nodes=self.config.spell_resolution_max_nodes,
                     timeout=self.config.spell_resolution_timeout,
                 )
@@ -996,7 +1551,51 @@ class SimulationQualifier:
                 )
         return representatives, issues
 
-    def _candidate_actions(self, sim, action_set, limit: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    def _bind_recorded_action(
+        self,
+        sim: IsolatedSimulationEnv,
+        action_set: BattleActionSet,
+        action: dict[str, Any],
+    ) -> str | None:
+        """Recreate authoritative lease membership for one recorded action.
+
+        Snapshot restore invalidates controller-private decision authority. Exact
+        replay must therefore reacquire a LegalActionSet before step just like a
+        legitimate controller. Factorized casts additionally traverse SoC's
+        authoritative resolver so the concrete target completion is bound to that
+        fresh lease; a recorded action is never trusted merely because it validates
+        structurally.
+        """
+
+        if not action_set.complete:
+            return "incomplete_action_set"
+        if action.get("type") != "cast_spell":
+            if action not in action_set.actions:
+                return "recorded_action_not_legal"
+            return None
+
+        for choice in action_set.spell_actions:
+            if (
+                choice.get("spell_id") != action.get("spell_id")
+                or choice.get("team_ref") != action.get("team_ref")
+                or choice.get("commander_ref") != action.get("commander_ref")
+            ):
+                continue
+            resolution = sim.resolve_spell_choice(
+                choice,
+                max_nodes=self.config.spell_resolution_max_nodes,
+                timeout=self.config.spell_resolution_timeout,
+            )
+            if resolution.resolved and resolution.action == action:
+                return None
+        return "recorded_spell_completion_not_legal"
+
+    def _candidate_actions(
+        self,
+        sim: IsolatedSimulationEnv,
+        action_set: BattleActionSet,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         representatives, issues = self._representative_actions(sim, action_set)
         priority = ["attack", "cast_spell", "use_troop_ability", "move", "wait", "end_turn"]
         result = [representatives[k] for k in priority if k in representatives]
@@ -1012,7 +1611,12 @@ class SimulationQualifier:
                 break
         return result[:limit], issues
 
-    def _choose_trajectory_action(self, sim, action_set, step_index: int) -> tuple[dict[str, Any] | None, str | None]:
+    def _choose_trajectory_action(
+        self,
+        sim: IsolatedSimulationEnv,
+        action_set: BattleActionSet,
+        step_index: int,
+    ) -> tuple[dict[str, Any] | None, str | None]:
         representatives, issues = self._representative_actions(sim, action_set)
         order = ["attack", "move", "use_troop_ability", "cast_spell", "wait", "end_turn"]
         rotation = step_index % len(order)
@@ -1040,9 +1644,15 @@ class SimulationQualifier:
         private_growth = _growth(before.get("private_memory_bytes"), after.get("private_memory_bytes"))
         managed_growth = _growth(before.get("managed_heap_bytes"), after.get("managed_heap_bytes"))
         valid_growth = [value for value in (working_growth, private_growth) if value is not None]
-        stable = all(value <= limit for value in valid_growth) if valid_growth else True
+        metrics_complete = (
+            working_growth is not None
+            and private_growth is not None
+            and managed_growth is not None
+        )
+        stable = metrics_complete and all(value <= limit for value in valid_growth)
         return {
             "stable": stable,
+            "metrics_complete": metrics_complete,
             "growth_limit_bytes": limit,
             "working_set_growth_bytes": working_growth,
             "private_memory_growth_bytes": private_growth,
@@ -1057,6 +1667,350 @@ class SimulationQualifier:
         return {name: _sample_summary(values) for name, values in sorted(self.timings.items())}
 
 
+def _branch_report_is_qualified(report: dict[str, Any]) -> bool:
+    outcomes = report.get("outcomes", [])
+    return bool(
+        report.get("deterministic", False)
+        and report.get("semantic_deterministic", False)
+        and report.get("base_restored", False)
+        and len(outcomes) == int(report.get("repeats", -1))
+        and outcomes
+        and all(outcome.get("accepted", False) for outcome in outcomes)
+    )
+
+
+def _qualification_action_coverage(
+    action_families: dict[str, Any],
+    trajectory: dict[str, Any],
+    required_action_types: Iterable[str],
+    *,
+    tree: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    root_available = set(action_families.get("root_action_types_available", []))
+    root_qualified = set(action_families.get("root_action_types_qualified", []))
+    trajectory_exercised = set(trajectory.get("trajectory_action_types_exercised", []))
+    # This defensive gate is intentional even though the trajectory phase normally
+    # emits an empty qualified list on failure. It prevents stale/custom phase data
+    # from turning a non-reproducible action into release evidence.
+    trajectory_qualified = (
+        set(trajectory.get("trajectory_action_types_qualified", []))
+        if trajectory.get("verified", False)
+        else set()
+    )
+    tree = tree or {}
+    tree_exercised = set(tree.get("tree_action_types_exercised", []))
+    tree_qualified = (
+        set(tree.get("tree_action_types_qualified", []))
+        if tree.get("verified", False)
+        else set()
+    )
+    run_qualified = root_qualified | trajectory_qualified | tree_qualified
+    required = set(required_action_types)
+    required_missing = required - run_qualified
+    run_missing = ACTION_TYPES - run_qualified
+    return {
+        "root_action_types_available": sorted(root_available),
+        "root_action_types_qualified": sorted(root_qualified),
+        "trajectory_action_types_exercised": sorted(trajectory_exercised),
+        "trajectory_action_types_qualified": sorted(trajectory_qualified),
+        "tree_action_types_exercised": sorted(tree_exercised),
+        "tree_action_types_qualified": sorted(tree_qualified),
+        "run_action_types_qualified": sorted(run_qualified),
+        "run_action_types_missing": sorted(run_missing),
+        "run_action_coverage_complete": not run_missing,
+        "required_action_types": sorted(required),
+        "required_action_types_missing": sorted(required_missing),
+        "required_action_coverage_complete": not required_missing,
+    }
+
+
+def _search_ready_profile_report(
+    config: SimulationQualificationConfig,
+    *,
+    phases: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    configuration_checks: list[dict[str, Any]] = []
+    for field, minimum in _SEARCH_READY_MINIMUMS:
+        actual = getattr(config, field)
+        configuration_checks.append(
+            {
+                "kind": "configuration",
+                "field": field,
+                "operator": ">=",
+                "required": minimum,
+                "actual": actual,
+                "passed": actual >= minimum,
+            }
+        )
+    configuration_checks.append(
+        {
+            "kind": "configuration",
+            "field": "memory_growth_limit_mb",
+            "operator": "<=",
+            "required": _SEARCH_READY_MEMORY_LIMIT_MB,
+            "actual": config.memory_growth_limit_mb,
+            "passed": config.memory_growth_limit_mb <= _SEARCH_READY_MEMORY_LIMIT_MB,
+        }
+    )
+    configuration_unmet = [
+        check["field"] for check in configuration_checks if not check["passed"]
+    ]
+    evidence_checks: list[dict[str, Any]] = []
+    if phases is not None:
+        action_tests = phases.get("action_families", {}).get("tests", {})
+        branch_outcome_counts = [
+            len(report.get("outcomes", [])) for report in action_tests.values()
+        ]
+        minimum_branch_outcomes = min(branch_outcome_counts, default=0)
+
+        trajectory = phases.get("trajectory", {})
+        generated_steps = int(trajectory.get("generated_steps", 0))
+        completed_replays = sum(
+            1
+            for replay in trajectory.get("replay_runs", [])
+            if replay.get("failure") is None
+            and len(replay.get("step_signatures", [])) == generated_steps
+        )
+
+        tree = phases.get("tree", {})
+        tree_runs = [tree.get("first", {}), tree.get("second", {})]
+        minimum_tree_nodes = min(
+            (int(run.get("nodes", 0)) for run in tree_runs),
+            default=0,
+        )
+        minimum_tree_depth = min(
+            (int(run.get("max_depth", 0)) for run in tree_runs),
+            default=0,
+        )
+        minimum_tree_branching = min(
+            (int(run.get("min_branching_observed", 0)) for run in tree_runs),
+            default=0,
+        )
+
+        quiescence = phases.get("quiescence", {})
+        post_action_wall_clock_samples = max(
+            0,
+            len(quiescence.get("post_action_hashes", [])) - 1,
+        )
+        evidence_values = (
+            (
+                "lifecycle_completed_cycles",
+                int(phases.get("lifecycle", {}).get("completed_cycles", 0)),
+                100,
+            ),
+            ("minimum_root_branch_outcomes", minimum_branch_outcomes, 3),
+            ("trajectory_generated_steps", generated_steps, 8),
+            ("trajectory_completed_replays", completed_replays, 3),
+            ("minimum_tree_nodes", minimum_tree_nodes, 40),
+            ("minimum_tree_depth", minimum_tree_depth, 3),
+            ("minimum_tree_branching", minimum_tree_branching, 3),
+            (
+                "parallel_capacity",
+                int(phases.get("parallel", {}).get("capacity", 0)),
+                2,
+            ),
+            ("quiescence_idle_samples", len(quiescence.get("hashes", [])), 5),
+            (
+                "quiescence_post_action_wall_clock_samples",
+                post_action_wall_clock_samples,
+                5,
+            ),
+        )
+        evidence_checks = [
+            {
+                "kind": "evidence",
+                "field": field,
+                "operator": ">=",
+                "required": required,
+                "actual": actual,
+                "passed": actual >= required,
+            }
+            for field, actual, required in evidence_values
+        ]
+
+    evidence_unmet = [
+        check["field"] for check in evidence_checks if not check["passed"]
+    ]
+    configuration_met = not configuration_unmet
+    evidence_assessed = phases is not None
+    evidence_met = not evidence_unmet if evidence_assessed else None
+    met = configuration_met and (evidence_met is not False)
+    unmet = [*configuration_unmet, *evidence_unmet]
+    return {
+        "profile": SEARCH_READY_PROFILE,
+        "met": met,
+        "configuration_met": configuration_met,
+        "evidence_assessed": evidence_assessed,
+        "evidence_met": evidence_met,
+        "unmet_requirements": unmet,
+        "configuration_unmet_requirements": configuration_unmet,
+        "evidence_unmet_requirements": evidence_unmet,
+        "checks": [*configuration_checks, *evidence_checks],
+        "configuration_checks": configuration_checks,
+        "evidence_checks": evidence_checks,
+        "note": (
+            "Configuration thresholds and achieved exact-replay/isolation stress "
+            "evidence must both pass. Cross-fixture action coverage and stochastic "
+            "RNG sampling are separate claims."
+        ),
+    }
+
+
+def _step_signature(
+    result: Any,
+    *,
+    state_hash: str | None,
+    semantic_hash: str,
+) -> dict[str, Any]:
+    signature: dict[str, Any] = {
+        "semantic_hash": semantic_hash,
+        "reward": float(result.reward),
+        "terminated": bool(result.terminated),
+        "truncated": bool(result.truncated),
+        "accepted": bool(result.accepted),
+    }
+    if state_hash is not None:
+        signature["state_hash"] = state_hash
+    return signature
+
+
+def _trajectory_item_signature(
+    item: dict[str, Any],
+    *,
+    include_state_hash: bool = True,
+) -> dict[str, Any]:
+    signature: dict[str, Any] = {
+        "semantic_hash": str(item["semantic_hash"]),
+        "reward": float(item["reward"]),
+        "terminated": bool(item["terminated"]),
+        "truncated": bool(item["truncated"]),
+        "accepted": bool(item.get("accepted", True)),
+    }
+    if include_state_hash:
+        signature["state_hash"] = str(item["after_hash"])
+    return signature
+
+
+def _restore_probe_is_verified(probe: list[dict[str, Any]]) -> bool:
+    return bool(
+        len(probe) == 4
+        and all(
+            item.get("state_hash_matches_root", False)
+            and item.get("semantic_hash_matches_root", False)
+            and item.get("post_query_state_hash_matches_root", False)
+            and not item.get("semantic_differences_from_first", [])
+            for item in probe
+        )
+    )
+
+
+def _query_sequence_probes_are_verified(probes: list[dict[str, Any]]) -> bool:
+    expected_modes = {
+        "action_set",
+        "observation_action_set",
+        "generation_queries",
+    }
+    return bool(
+        len(probes) == len(expected_modes)
+        and {str(probe.get("mode")) for probe in probes} == expected_modes
+        and all(
+            probe.get("error") is None and probe.get("verified", False)
+            for probe in probes
+        )
+    )
+
+
+def _tree_target_node_count(depth: int, branching: int, max_nodes: int) -> int:
+    total = 1
+    layer = 1
+    for _ in range(depth):
+        layer *= branching
+        total += layer
+        if total >= max_nodes:
+            return max_nodes
+    return min(total, max_nodes)
+
+
+def _resource_leak_report(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    baseline_snapshot_count: int,
+) -> dict[str, Any]:
+    active_battles_before = _metric_int(before, "active_battle_count")
+    active_battles_after = _metric_int(after, "active_battle_count")
+    active_battle_count_unchanged = (
+        active_battles_before is not None
+        and active_battles_before > 0
+        and active_battles_after is not None
+        and active_battles_before == active_battles_after
+    )
+    residual_simulation_counts: dict[str, int] = {}
+    required_residual_fields = {
+        "active_simulation_count",
+        "cleanup_pending_simulation_count",
+        "faulted_simulation_count",
+        "frozen_simulation_count",
+    }
+    for field in sorted(required_residual_fields):
+        value = _metric_int(after, field)
+        if value is not None:
+            residual_simulation_counts[field] = value
+    residual_simulation_metrics_complete = (
+        set(residual_simulation_counts) == required_residual_fields
+    )
+    residual_simulation_counts_clear = all(
+        value == 0 for value in residual_simulation_counts.values()
+    )
+    final_simulation_count = _metric_int(after, "simulation_count")
+    final_snapshot_count = _metric_int(after, "snapshot_count")
+    final_simulation_snapshot_count = _metric_int(
+        after, "simulation_snapshot_count"
+    )
+    backend_fault_metrics_complete = (
+        "simulation_backend_fault" in before
+        and "simulation_backend_fault" in after
+    )
+    backend_fault_free = bool(
+        backend_fault_metrics_complete
+        and before.get("simulation_backend_fault") is None
+        and after.get("simulation_backend_fault") is None
+    )
+    verified = bool(
+        final_simulation_count == 0
+        and final_snapshot_count == baseline_snapshot_count
+        and final_simulation_snapshot_count == 0
+        and active_battle_count_unchanged
+        and residual_simulation_metrics_complete
+        and residual_simulation_counts_clear
+        and backend_fault_free
+    )
+    return {
+        "verified": verified,
+        "baseline_snapshot_count": baseline_snapshot_count,
+        "final_snapshot_count": final_snapshot_count,
+        "final_simulation_count": final_simulation_count,
+        "final_simulation_snapshot_count": final_simulation_snapshot_count,
+        "baseline_active_battle_count": active_battles_before,
+        "final_active_battle_count": active_battles_after,
+        "active_battle_count_unchanged": active_battle_count_unchanged,
+        "residual_simulation_counts": residual_simulation_counts,
+        "residual_simulation_metrics_complete": residual_simulation_metrics_complete,
+        "residual_simulation_counts_clear": residual_simulation_counts_clear,
+        "backend_fault_metrics_complete": backend_fault_metrics_complete,
+        "backend_fault_free": backend_fault_free,
+    }
+
+
+def _metric_int(metrics: dict[str, Any], field: str) -> int | None:
+    if field not in metrics:
+        return None
+    value = metrics[field]
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= 0 else None
+
+
 def _action_key(action: dict[str, Any]) -> str:
     return json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -1064,20 +2018,22 @@ def _action_key(action: dict[str, Any]) -> str:
 def _semantic_hash(observation: dict[str, Any]) -> str:
     import hashlib
 
-    payload = policy_view(observation)
+    payload = owned_agent_observation(observation)
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 
 def _growth(before: Any, after: Any) -> int | None:
-    try:
-        before_i = int(before)
-        after_i = int(after)
-    except (TypeError, ValueError):
+    if (
+        isinstance(before, bool)
+        or isinstance(after, bool)
+        or not isinstance(before, int)
+        or not isinstance(after, int)
+    ):
         return None
-    if before_i < 0 or after_i < 0:
+    if before < 0 or after < 0:
         return None
-    return after_i - before_i
+    return int(after) - int(before)
 
 
 def _sample_summary(values: list[float]) -> dict[str, Any]:
